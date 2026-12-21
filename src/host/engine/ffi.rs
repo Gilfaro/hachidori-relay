@@ -259,3 +259,19 @@ impl Native {
         unsafe { sys::hdw_hash_index_paged(path.as_ptr()) == 1 }
     }
 }
+
+#[cfg(all(test, windows))]
+mod tests {
+    unsafe extern "system" {
+        fn GetACP() -> u32;
+    }
+
+    /// The engine reads UTF-8 paths through the ANSI code page, so the manifest
+    /// build.rs embeds must make that UTF-8 on every Windows system, a cp1252 CI
+    /// runner included.
+    #[test]
+    fn the_process_code_page_is_utf8() {
+        // SAFETY: GetACP takes no arguments and only reads process state.
+        assert_eq!(unsafe { GetACP() }, 65001, "the UTF-8 code page manifest is missing from the binary");
+    }
+}

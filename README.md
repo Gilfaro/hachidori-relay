@@ -122,6 +122,9 @@ cargo build --release --features host   # with host mode
 ```
 
 Rust 1.100.1 or later, x86_64 Windows (MSVC or GNU) or Linux.
+On Windows, host mode embeds a manifest that makes UTF-8 the process code page, which
+the native engine needs for paths with non-ASCII dictionary titles. It takes effect on
+Windows 10 1903 or later. A GNU build needs MinGW's `windres` (or `WINDRES` naming it).
 
 ## Testing
 

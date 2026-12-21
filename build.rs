@@ -104,6 +104,9 @@ mod native {
             let name = found.unwrap_or_else(|| panic!("no {} library in {}", candidates[1], lib_dir.display()));
             println!("cargo:rustc-link-lib=static={name}");
         }
+        if target_os == "windows" {
+            utf8_code_page(&target_env);
+        }
         match (target_os.as_str(), target_env.as_str()) {
             (_, "msvc") => {}
             ("macos" | "ios", _) => println!("cargo:rustc-link-lib=c++"),
@@ -119,6 +122,63 @@ mod native {
             }
             _ => println!("cargo:rustc-link-lib=stdc++"),
         }
+    }
+
+    /// Hoshidicts opens files through the C runtime's narrow functions and
+    /// `std::filesystem::path(std::string)`, which on Windows read the bytes in the
+    /// process's ANSI code page, with MSVC and MinGW alike. The relay hands it UTF-8
+    /// paths, so on a cp1252 system a dictionary titled コツ failed to import. An
+    /// embedded manifest makes UTF-8 the process code page (Windows 10 1903 and
+    /// later). `rustc-link-arg` reaches the test binaries too.
+    #[allow(clippy::expect_used, reason = "a build script fails by panicking")]
+    fn utf8_code_page(target_env: &str) {
+        let out = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
+        let manifest = out.join("utf8.manifest");
+        std::fs::write(
+            &manifest,
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <activeCodePage xmlns="http://schemas.microsoft.com/SMI/2019/WindowsSettings">UTF-8</activeCodePage>
+    </windowsSettings>
+  </application>
+</assembly>
+"#,
+        )
+        .expect("writing the UTF-8 code page manifest");
+        if target_env == "msvc" {
+            println!("cargo:rustc-link-arg=/MANIFEST:EMBED");
+            println!("cargo:rustc-link-arg=/MANIFESTINPUT:{}", manifest.display());
+            return;
+        }
+        // MinGW: windres compiles it into a resource object (RT_MANIFEST, ID 1), linked
+        // as an object of its own because nothing references it and an archive
+        // member would be dropped.
+        let script = out.join("utf8-manifest.rc");
+        std::fs::write(&script, "1 24 \"utf8.manifest\"\n").expect("writing the manifest resource script");
+        let object = out.join("utf8-manifest.o");
+        let windres =
+            env::var("WINDRES").map_or_else(|_| sibling_tool("windres.exe").unwrap_or_else(|| PathBuf::from("windres")), PathBuf::from);
+        let status = Command::new(&windres)
+            .current_dir(&out)
+            .args(["-O", "coff", "-i"])
+            .arg(&script)
+            .arg("-o")
+            .arg(&object)
+            .status()
+            .unwrap_or_else(|error| panic!("running {} for the UTF-8 code page manifest: {error}", windres.display()));
+        assert!(status.success(), "{} failed on the UTF-8 code page manifest", windres.display());
+        println!("cargo:rustc-link-arg={}", object.display());
+    }
+
+    /// A tool beside the C++ compiler cmake used (MinGW keeps windres there).
+    fn sibling_tool(name: &str) -> Option<PathBuf> {
+        let compiler = env::var("CXX").unwrap_or_else(|_| "g++".to_owned());
+        let output = Command::new(if cfg!(windows) { "where" } else { "which" }).arg(&compiler).output().ok()?;
+        let path = PathBuf::from(String::from_utf8(output.stdout).ok()?.lines().next()?.trim());
+        let tool = path.parent()?.join(name);
+        tool.is_file().then_some(tool)
     }
 
     /// Where the C++ compiler cmake used keeps one of its own files.
