@@ -147,6 +147,7 @@ impl<S: Storage> Updates<S> {
             let mut dictionaries = state.get("dictionaries").and_then(Value::as_array).cloned().unwrap_or_default();
             let index = dictionaries.iter().position(|dictionary| strict_eq(dictionary.get("id"), fingerprint.get("id")));
             let Some(index) = index.filter(|&index| remote::matches(Some(&dictionaries[index]), fingerprint)) else { return Ok(None) };
+            remote::canonicalize_dictionary_urls(&mut dictionaries[index]);
             dictionaries[index]["lastUpdateCheck"] = last;
             let base = state.get("revision").cloned().unwrap_or(Value::Null);
             // A check result is package-wide: with profiles it is written into the
@@ -426,20 +427,38 @@ pub(crate) mod tests {
         }
     }
 
+    struct Backed {
+        memory: Memory,
+        store: Arc<store::Store>,
+    }
+
+    impl Storage for Backed {
+        fn read(&self, key: &str) -> Option<Value> {
+            self.memory.read(key)
+        }
+
+        fn write(&self, values: Map<String, Value>) -> Result<()> {
+            self.memory.write(values.clone())?;
+            self.store.apply(values, |_| {}).map_err(|error| error.to_string())?;
+            Ok(())
+        }
+    }
+
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-    fn service(dictionaries: &Value, served: Served) -> Updates<Memory> {
+    fn service(dictionaries: &Value, served: Served) -> Updates<Backed> {
         shared_service(dictionaries, Arc::new(served))
     }
 
-    fn shared_service(dictionaries: &Value, served: Arc<Served>) -> Updates<Memory> {
-        let storage = Memory(Mutex::new(json_map(
-            json!({ "dictionaryState": { "schemaVersion": 1, "revision": 3, "dictionaries": dictionaries, "groups": [] } }),
-        )));
+    fn shared_service(dictionaries: &Value, served: Arc<Served>) -> Updates<Backed> {
+        let initial =
+            json_map(json!({ "dictionaryState": { "schemaVersion": 1, "revision": 3, "dictionaries": dictionaries, "groups": [] } }));
         let store = Arc::new(
             store::Store::open(store::tests::scratch(&format!("updates-{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))))
                 .unwrap(),
         );
+        store.apply(initial.clone(), |_| {}).unwrap();
+        let storage = Backed { memory: Memory(Mutex::new(initial)), store: Arc::clone(&store) };
         Updates::new(storage, Arc::default(), Arc::new(Engine::new(store)), served)
     }
 
@@ -497,7 +516,7 @@ pub(crate) mod tests {
         row.insert("path".to_owned(), json!("/dicts/b"));
         records["dictionaryState"]["dictionaries"][1] = Value::Object(row);
         let profiles = records["dictionaryState"]["profiles"].clone();
-        updates.storage.0.lock().unwrap().extend(json_map(records));
+        updates.storage.write(json_map(records)).unwrap();
         let reply = updates.handle(&json!({ "type": "hd_updates_check", "requestId": "q" }));
         assert_eq!(reply["outcomes"], json!([{ "id": "jitendex", "status": "update-available" }]), "{reply}");
         let state = updates.storage.read(store::DICTIONARY_STATE).unwrap();
@@ -579,6 +598,52 @@ pub(crate) mod tests {
         // The next check finds it up to date.
         let again = updates.handle(&json!({ "type": "hd_updates_check", "requestId": "q" }));
         assert_eq!(again["outcomes"], json!([{ "id": "a", "status": "up-to-date" }]));
+    }
+
+    #[test]
+    fn non_canonical_stored_urls_update_and_are_canonicalized() {
+        let served = Served::default();
+        let canonical_index = "https://kotu.io/yomitan/index_pitch.json".to_owned();
+        let download = "https://kotu.io/yomitan/kotu_pitch.zip?revision=2".to_owned();
+        served.0.lock().unwrap().insert(
+            canonical_index.clone(),
+            (200, canonical_index.clone(), format!(r#"{{"revision":"2","downloadUrl":"{download}"}}"#).into_bytes()),
+        );
+        served.0.lock().unwrap().insert(
+            download.clone(),
+            (
+                200,
+                download.clone(),
+                zipped(&json!({ "title": "コツ", "revision": "2", "format": 3, "isUpdatable": true,
+                    "indexUrl": canonical_index, "downloadUrl": download })),
+            ),
+        );
+        let mut kotu = managed("kotu", "1");
+        kotu["title"] = json!("コツ");
+        kotu["indexUrl"] = json!("https://kotu.io//yomitan//index_pitch.json");
+        kotu["downloadUrl"] = json!("https://kotu.io//yomitan//kotu_pitch.zip");
+        let updates = service(&json!([kotu]), served);
+
+        let reply = updates.handle(&json!({ "type": "hd_updates_install", "requestId": "q", "dictionaryIds": ["kotu"] }));
+        assert_eq!(reply["outcomes"], json!([{ "id": "kotu", "status": "updated" }]), "{reply}");
+        let stored = updates.dictionaries();
+        assert_eq!(stored[0]["revision"], "2");
+        assert_eq!(stored[0]["indexUrl"], "https://kotu.io/yomitan/index_pitch.json");
+        assert_eq!(stored[0]["downloadUrl"], "https://kotu.io/yomitan/kotu_pitch.zip");
+
+        // Even an up-to-date check canonicalizes non-canonical stored URLs.
+        let served = Served::default();
+        let canonical = "https://kotu.io/yomitan/index_pitch.json".to_owned();
+        served.0.lock().unwrap().insert(canonical.clone(), (200, canonical, br#"{"revision":"1"}"#.to_vec()));
+        let mut stale = managed("kotu", "1");
+        stale["indexUrl"] = json!("https://kotu.io//yomitan//index_pitch.json");
+        stale["downloadUrl"] = json!("https://kotu.io//yomitan//kotu_pitch.zip");
+        let updates = service(&json!([stale]), served);
+        let checked = updates.handle(&json!({ "type": "hd_updates_check", "requestId": "q" }));
+        assert_eq!(checked["outcomes"], json!([{ "id": "kotu", "status": "up-to-date" }]), "{checked}");
+        let stored = updates.dictionaries();
+        assert_eq!(stored[0]["indexUrl"], "https://kotu.io/yomitan/index_pitch.json");
+        assert_eq!(stored[0]["downloadUrl"], "https://kotu.io/yomitan/kotu_pitch.zip");
     }
 
     /// `runManagedUpdateCycle` from the update alarm: only what its schedule makes

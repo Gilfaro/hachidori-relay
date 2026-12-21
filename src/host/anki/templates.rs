@@ -140,6 +140,54 @@ pub(crate) fn template_errors(template: &str) -> Vec<String> {
     errors
 }
 
+/// `substituteAnkiMarkers` (More custom buttons): an Anki button renders other
+/// markers than its Template, as `{[Template marker]: marker}`, so
+/// `{expression: "reading"}` writes the reading wherever the Template writes
+/// `{expression}`. A marker the substitution introduces is checked as the
+/// Template's own are.
+pub(crate) fn substitute_markers(resolved: Resolved, substitutions: Option<&Map<String, Value>>) -> Resolved {
+    let Some(substitutions) = substitutions else { return resolved };
+    let substitute = |value: &str| {
+        let mut out = String::with_capacity(value.len());
+        let mut from = 0;
+        for (start, end, name) in markers(value) {
+            out.push_str(&value[from..start]);
+            let lower = name.to_lowercase();
+            let key = if substitutions.contains_key(&lower) { Some(lower.as_str()) } else { alias(&lower) };
+            match key.and_then(|key| substitutions.get(key)) {
+                Some(marker) => {
+                    out.push('{');
+                    out.push_str(&js::to_string(Some(marker)));
+                    out.push('}');
+                }
+                None => out.push_str(&value[start..end]),
+            }
+            from = end;
+        }
+        out.push_str(&value[from..]);
+        out
+    };
+    let templates: Vec<(String, Map<String, Value>)> = resolved
+        .templates
+        .into_iter()
+        .map(|(field, mut template)| {
+            let value = substitute(template.get("value").and_then(Value::as_str).unwrap_or_default());
+            template.insert("value".to_owned(), Value::from(value));
+            (field, template)
+        })
+        .collect();
+    let mut errors = resolved.errors;
+    for (field, template) in &templates {
+        let value = template.get("value").and_then(Value::as_str).unwrap_or_default();
+        for error in template_errors(value).into_iter().map(|text| format!("Field “{field}”: {text}")) {
+            if !errors.contains(&error) {
+                errors.push(error);
+            }
+        }
+    }
+    Resolved { templates, stale_fields: resolved.stale_fields, errors }
+}
+
 /// `BREAK_PATTERN` (`/<br\s*\/?>/giu`): the byte ranges of each line break tag.
 fn breaks(template: &str) -> Vec<(usize, usize)> {
     let bytes = template.as_bytes();

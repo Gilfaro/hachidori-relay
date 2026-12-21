@@ -30,10 +30,39 @@ pub(crate) const PROFILE_REMOVED: &str = "This language was removed in another H
 /// `applyOptionsPatch`'s refusal of a profile the record lacks.
 pub(crate) const NO_SUCH_PROFILE: &str = "the options write names a profile that does not exist";
 
-/// `GLOBAL_OPTION_KEYS`: the keys of the reader's hands, screen and machine.
-pub(crate) const GLOBAL_OPTION_KEYS: [&str; 37] = [
+/// `GLOBAL_OPTION_KEYS`: the keys of the reader's machine rather than a
+/// language or a way of reading.
+pub(crate) const GLOBAL_OPTION_KEYS: [&str; 24] = [
     "hoverEnabled",
     "googleDocs",
+    "customPopupCss",
+    "userScripts",
+    "smallerAnkiCards",
+    "youtubeMining",
+    "experimental",
+    "videoAudioFormat",
+    "videoAudioBitrate",
+    "videoImageFormat",
+    "videoImageQuality",
+    "automaticBackupDays",
+    "useLessRamByDefault",
+    "lowMemoryMode",
+    "dictionaryEntryStorage",
+    "dictionaryIndexStorage",
+    "showToolbarSearchButton",
+    "searchClickLookup",
+    "searchRomajiConversion",
+    "searchWindowWidthPx",
+    "searchWindowHeightPx",
+    "keybinds",
+    "searchHistoryEnabled",
+    "searchHistoryLimit",
+];
+/// `PROFILE_READER_KEYS`: how a profile is read (upstream docs/profiles.md 7),
+/// activation and the popup's behaviour and size. They were global until
+/// profiles could differ in them, so a record from then holds them at its top
+/// level ([`profiles_with_reader_keys`]).
+pub(crate) const PROFILE_READER_KEYS: [&str; 14] = [
     "lookupMode",
     "activationKey",
     "definitionLookupMode",
@@ -44,34 +73,15 @@ pub(crate) const GLOBAL_OPTION_KEYS: [&str; 37] = [
     "hidePopupOnCursorExitDelayMs",
     "popupNestingMaxDepth",
     "popupToolbarPosition",
-    "customPopupCss",
-    "userScripts",
-    "smallerAnkiCards",
-    "youtubeMining",
-    "experimental",
-    "videoAudioFormat",
-    "videoAudioBitrate",
-    "videoImageFormat",
-    "videoImageQuality",
     "popupWidthPx",
     "popupHeightPx",
     "popupScalePercent",
     "sourceHighlightEnabled",
-    "automaticBackupDays",
-    "useLessRamByDefault",
-    "lowMemoryMode",
-    "dictionaryEntryStorage",
-    "dictionaryIndexStorage",
-    "showToolbarSearchButton",
-    "searchClickLookup",
-    "searchWindowWidthPx",
-    "searchWindowHeightPx",
-    "keybinds",
-    "searchHistoryEnabled",
-    "searchHistoryLimit",
 ];
 /// `GLOBAL_RETIRED_KEYS`: retired keys that migrate into a global key.
-const GLOBAL_RETIRED_KEYS: [&str; 3] = ["modifier", "hoverDelayMs", "customPopupJavascript"];
+const GLOBAL_RETIRED_KEYS: [&str; 2] = ["hoverDelayMs", "customPopupJavascript"];
+/// `PROFILE_RETIRED_KEYS`: retired keys that migrate into a profile key.
+const PROFILE_RETIRED_KEYS: [&str; 2] = ["modifier", "definitionBlurEnabled"];
 /// `HAN_SCRIPTS`: what a `Hani` requirement matches.
 const HAN_SCRIPTS: [&str; 6] = ["Hani", "Hans", "Hant", "Hanb", "Jpan", "Kore"];
 /// `DICTIONARY_STATE_PROFILES_SCHEMA`.
@@ -88,7 +98,7 @@ const DICTIONARY_SELECTION_KEYS: [&str; 6] = [
 
 /// `OPTION_REQUIREMENTS`: what each key needs of the language, and its value
 /// for a profile that lacks it.
-fn option_requirements() -> [(&'static str, &'static str, Value); 16] {
+fn option_requirements() -> [(&'static str, &'static str, Value); 18] {
     [
         ("showPitchAccentFurigana", "pitchAccent", json!(false)),
         ("pitchAccentFuriganaDictionary", "pitchAccent", json!("")),
@@ -98,6 +108,7 @@ fn option_requirements() -> [(&'static str, &'static str, Value); 16] {
         ("showPitchAccentText", "pitchAccent", json!(false)),
         ("showPitchAccentPosition", "pitchAccent", json!(false)),
         ("showPitchAccentGraph", "pitchAccent", json!(false)),
+        ("pitchAccentLongEi", "pitchAccent", json!(false)),
         ("showPitchAccentColors", "pitchAccent", json!(false)),
         ("kanjiClickDictionary", "characterView", json!("")),
         ("wordHighlightEnabled", "wordHighlighting", json!(false)),
@@ -106,6 +117,7 @@ fn option_requirements() -> [(&'static str, &'static str, Value); 16] {
         ("wordHighlightKnown", "wordHighlighting", json!(false)),
         ("wordHighlightIgnored", "wordHighlighting", json!(false)),
         ("wordHighlightStyle", "wordHighlighting", json!("underline")),
+        ("wordHighlightNoteTypes", "wordHighlighting", json!([])),
     ]
 }
 
@@ -203,19 +215,61 @@ fn normalise_profile(value: &Value) -> Option<Value> {
     let id = valid_identifier(source.get("id"))?;
     let language = source.get("language").and_then(Value::as_str).filter(|code| language_code(code))?;
     let settings = object(source.get("settings"));
-    let sparse = Value::Object(pick(&settings, profile_option_keys().iter().copied().chain(["definitionBlurEnabled"])));
+    let sparse = Value::Object(pick(&settings, profile_option_keys().iter().copied().chain(PROFILE_RETIRED_KEYS)));
     let projected = project_option_keys(Some(&sparse), false).unwrap_or_default();
     let mut kept = pick(&projected, profile_option_keys().iter().copied());
     if let Some(anki) = anki_templates(settings.get("anki")) {
         kept.insert("anki".to_owned(), anki);
     }
-    Some(json!({ "id": id, "language": language, "settings": kept, "packSettings": object(source.get("packSettings")) }))
+    let mut profile = object(Some(&json!({ "id": id, "language": language })));
+    if let Some(name) = profile_name(source.get("name")) {
+        profile.insert("name".to_owned(), Value::from(name));
+    }
+    profile.insert("settings".to_owned(), Value::Object(kept));
+    profile.insert("packSettings".to_owned(), Value::Object(object(source.get("packSettings"))));
+    Some(Value::Object(profile))
+}
+
+/// `profileName`: a profile's own name (upstream docs/profiles.md 2), text the
+/// reader chose, trimmed, or none, when the profile is called by its language.
+pub(crate) fn profile_name(value: Option<&Value>) -> Option<String> {
+    value.and_then(Value::as_str).map(js::trim).filter(|name| !name.is_empty()).map(str::to_owned)
+}
+
+/// The reader keys of a record from when they were global, and the retired
+/// `modifier` they migrate from.
+fn reader_and_modifier() -> impl Iterator<Item = &'static str> {
+    PROFILE_READER_KEYS.into_iter().chain(["modifier"])
+}
+
+/// `profilesWithReaderKeys`: a record's profiles as stored, each starting from
+/// the value the installation had for a reader key it does not hold itself: the
+/// one at the record's top level, where those keys lived while they were global
+/// (upstream docs/profiles.md 7.1). The next options write stores them in the
+/// profiles.
+fn profiles_with_reader_keys(options: &Value) -> Vec<Value> {
+    let profiles = array(options.get("profiles"));
+    let inherited = pick(&object(Some(options)), reader_and_modifier());
+    if inherited.is_empty() {
+        return profiles.to_vec();
+    }
+    profiles
+        .iter()
+        .map(|value| {
+            let Some(profile) = value.as_object() else { return value.clone() };
+            let mut settings = inherited.clone();
+            settings.extend(object(profile.get("settings")));
+            let mut profile = profile.clone();
+            profile.insert("settings".to_owned(), Value::Object(settings));
+            Value::Object(profile)
+        })
+        .collect()
 }
 
 /// `storedProfiles`: the stored list, each profile normalised, duplicates dropped.
 fn stored_profiles(options: &Value) -> Vec<Value> {
     let mut ids = HashSet::new();
-    array(options.get("profiles"))
+    profiles_with_reader_keys(options)
         .iter()
         .filter_map(normalise_profile)
         .filter(|profile| ids.insert(profile["id"].clone().to_string()))
@@ -249,7 +303,9 @@ fn find_profile(options: Option<&Value>, profile_id: &str) -> Option<Value> {
 /// `flatProfileRecord`: global keys from the top level, the profile's keys, `anki` joined.
 pub(crate) fn flat_profile_record(options: Option<&Value>, profile_id: &str) -> Map<String, Value> {
     let source = object(options);
-    let mut flat = pick(&source, global_and_retired());
+    // A profile the record lacks still reads the reader keys of a record from
+    // when they were global, as each of its profiles does.
+    let mut flat = pick(&source, global_and_retired().chain(reader_and_modifier()));
     let connection = anki_connection(source.get("anki"));
     if let Some(profile) = find_profile(options, profile_id) {
         let mut settings = object(profile.get("settings"));
@@ -374,10 +430,47 @@ pub(crate) fn project_options(options: Option<&Value>, profile_id: &str, masked:
     flat
 }
 
-/// `profileDescriptor`: `{ id, language, packSettings }`.
+/// `profileDescriptor`: `{ id, language, name?, packSettings }`.
 pub(crate) fn profile_descriptor(options: Option<&Value>, profile_id: &str) -> Option<Value> {
     let profile = find_profile(options, profile_id)?;
-    Some(json!({ "id": profile["id"], "language": profile["language"], "packSettings": profile["packSettings"] }))
+    let mut descriptor = json!({ "id": profile["id"], "language": profile["language"], "packSettings": profile["packSettings"] });
+    if let Some(name) = profile.get("name") {
+        descriptor["name"] = name.clone();
+    }
+    Some(descriptor)
+}
+
+/// `applyProfileNamePatch`: a profile's new name (upstream docs/profiles.md
+/// 5.2), text, or "" to call it by its language again.
+pub(crate) fn apply_profile_name_patch(options: Option<&Value>, value: &Value, profile_id: &str) -> Result<Value, String> {
+    if !value.is_string() {
+        return Err("the profile name write carried no text".to_owned());
+    }
+    let Some(record) = options.filter(|options| has_profiles(Some(options))) else {
+        return Err("Add a second profile before naming one.".to_owned());
+    };
+    let list = stored_profiles(record);
+    if !list.iter().any(|profile| profile["id"] == profile_id) {
+        return Err(NO_SUCH_PROFILE.to_owned());
+    }
+    let name = profile_name(Some(value));
+    let list: Vec<Value> = list
+        .into_iter()
+        .map(|mut profile| {
+            if profile["id"] == profile_id
+                && let Some(fields) = profile.as_object_mut()
+            {
+                match &name {
+                    Some(name) => fields.insert("name".to_owned(), Value::from(name.as_str())),
+                    None => fields.remove("name"),
+                };
+            }
+            profile
+        })
+        .collect();
+    let mut next = record.as_object().cloned().unwrap_or_default();
+    next.insert("profiles".to_owned(), Value::Array(list));
+    Ok(Value::Object(next))
 }
 
 /// `storedGlobals`: the normalised top level of a record with profiles.
@@ -548,35 +641,109 @@ pub(crate) fn all_packages(state: Option<&Value>) -> Vec<Value> {
 /// `LANGUAGE_SELECTION_KEY`.
 pub(crate) const LANGUAGE_SELECTION_KEY: &str = "languageSelection";
 
-/// `normaliseLanguageSelection`.
+/// `normaliseLanguageSelection`: `rules` present only with a rule, so a
+/// selection without rules keeps its shape.
 pub(crate) fn normalise_language_selection(value: Option<&Value>) -> Value {
     let source = object(value);
-    json!({
+    let rules = normalise_profile_rules(source.get("rules"));
+    let mut selection = json!({
         "revision": stored_revision(value),
         "activeProfileId": valid_identifier(source.get("activeProfileId")),
         "autoSwitch": source.get("autoSwitch") == Some(&Value::Bool(true)),
-    })
+    });
+    if !rules.is_empty() {
+        selection["rules"] = Value::Array(rules);
+    }
+    selection
+}
+
+/// `PROFILE_RULE_MODIFIERS`.
+const PROFILE_RULE_MODIFIERS: [&str; 4] = ["Shift", "Control", "Alt", "Meta"];
+/// `PROFILE_RULE_COMPARISONS`.
+const PROFILE_RULE_COMPARISONS: [&str; 3] = ["equal", "atLeast", "atMost"];
+
+/// `normaliseRuleCondition`: a domain, URL, modifier or popup level condition.
+fn normalise_rule_condition(value: &Value) -> Option<Value> {
+    let source = plain_object(Some(value))?;
+    match source.get("type").and_then(Value::as_str)? {
+        kind @ ("domain" | "url") => {
+            source.get("value").filter(|value| value.is_string()).map(|value| json!({ "type": kind, "value": value }))
+        }
+        "modifier" => source
+            .get("key")
+            .and_then(Value::as_str)
+            .filter(|key| PROFILE_RULE_MODIFIERS.contains(key))
+            .map(|key| json!({ "type": "modifier", "key": key })),
+        "popupLevel" => {
+            let comparison =
+                source.get("comparison").and_then(Value::as_str).filter(|comparison| PROFILE_RULE_COMPARISONS.contains(comparison))?;
+            let level = source.get("level").filter(|level| js::whole(Some(level)).is_some_and(|level| level >= 0.0))?;
+            Some(json!({ "type": "popupLevel", "comparison": comparison, "level": level }))
+        }
+        _ => None,
+    }
+}
+
+/// `normaliseProfileRules`: rules that choose a lookup's profile, each naming a
+/// profile and at least one condition.
+pub(crate) fn normalise_profile_rules(value: Option<&Value>) -> Vec<Value> {
+    array(value)
+        .iter()
+        .filter_map(|item| {
+            let source = plain_object(Some(item))?;
+            let profile_id = valid_identifier(source.get("profileId"))?;
+            let conditions: Vec<Value> = source.get("conditions")?.as_array()?.iter().filter_map(normalise_rule_condition).collect();
+            (!conditions.is_empty()).then(|| json!({ "profileId": profile_id, "conditions": conditions }))
+        })
+        .collect()
+}
+
+fn experimental_flag(options: Option<&Value>, flag: &str) -> bool {
+    normalise_experimental(plain_object(options).and_then(|options| options.get("experimental")))[flag] == true
 }
 
 /// `languagesEnabled`: Advanced → Experimental features → Multiple languages.
-#[cfg_attr(not(test), expect(dead_code, reason = "only the extension's toolbar and pages read it; the replayed cases test it"))]
 pub(crate) fn languages_enabled(options: Option<&Value>) -> bool {
-    normalise_experimental(plain_object(options).and_then(|options| options.get("experimental")))["multipleLanguages"] == true
+    experimental_flag(options, "multipleLanguages")
 }
 
-/// `activeProfileId`.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "only the extension's pages and its local language selection read it; the replayed cases test it")
-)]
+/// `profilesEnabled`: Advanced → Experimental features → Profiles.
+pub(crate) fn profiles_enabled(options: Option<&Value>) -> bool {
+    experimental_flag(options, "profiles")
+}
+
+/// `profileUsable`: whether lookups may use `profile` (upstream docs/profiles.md
+/// 4): any profile while Multiple languages is on, a Japanese one while only
+/// Profiles is.
+pub(crate) fn profile_usable(options: Option<&Value>, profile: Option<&Value>) -> bool {
+    let Some(profile) = profile.filter(|profile| !profile.is_null()) else { return false };
+    languages_enabled(options) || (profile["language"] == JAPANESE && profiles_enabled(options))
+}
+
+/// `japaneseProfileId`: the profile with the id `ja`, else the first Japanese
+/// profile, else none.
+pub(crate) fn japanese_profile_id(options: Option<&Value>) -> Option<String> {
+    let list = profiles(options);
+    list.iter()
+        .find(|profile| profile["id"] == JAPANESE)
+        .or_else(|| list.iter().find(|profile| profile["language"] == JAPANESE))
+        .and_then(|profile| profile["id"].as_str())
+        .map(str::to_owned)
+}
+
+/// `activeProfileId`: the selection's profile when lookups may use it,
+/// otherwise the Japanese profile, or the first profile when there is none.
 pub(crate) fn active_profile_id(options: Option<&Value>, selection: Option<&Value>) -> String {
     let list = profiles(options);
-    let chosen = if languages_enabled(options) { normalise_language_selection(selection)["activeProfileId"].clone() } else { Value::Null };
-    if chosen.is_string() && list.iter().any(|profile| profile["id"] == chosen) {
+    let chosen = normalise_language_selection(selection)["activeProfileId"].clone();
+    if let Some(profile) = list.iter().find(|profile| profile["id"] == chosen)
+        && (chosen == JAPANESE || profile_usable(options, Some(profile)))
+    {
         return chosen.as_str().unwrap_or(JAPANESE).to_owned();
     }
-    let japanese = list.iter().find(|profile| profile["id"] == JAPANESE).or_else(|| list.first());
-    japanese.and_then(|profile| profile["id"].as_str()).unwrap_or(JAPANESE).to_owned()
+    japanese_profile_id(options)
+        .or_else(|| list.first().and_then(|profile| profile["id"].as_str()).map(str::to_owned))
+        .unwrap_or_else(|| JAPANESE.to_owned())
 }
 
 // ---------------------------------------------------------------------------
@@ -811,7 +978,16 @@ pub(crate) struct Refused {
 /// state. A new package joins `profile_id`, last; `joins` names installed
 /// packages that join it when its list lacks them; a personal package is first
 /// and enabled in every profile of its language and in no other.
-pub(crate) fn merge_engine_dictionaries(state: &Value, packages: &[Value], profile_id: &str, joins: &[Value]) -> Result<Value, Refused> {
+///
+/// `languages` maps each profile id to its language; a profile it leaves out
+/// has its language's code as id.
+pub(crate) fn merge_engine_dictionaries(
+    state: &Value,
+    packages: &[Value],
+    profile_id: &str,
+    joins: &[Value],
+    languages: &Map<String, Value>,
+) -> Result<Value, Refused> {
     let id_of = |row: &Value| row.get("id").cloned();
     let previous: Vec<Option<Value>> = array(state.get("dictionaries")).iter().map(id_of).collect();
     let present: Vec<Option<Value>> = packages.iter().map(id_of).collect();
@@ -844,9 +1020,10 @@ pub(crate) fn merge_engine_dictionaries(state: &Value, packages: &[Value], profi
                 }
             }
         }
+        let language = languages.get(id).and_then(Value::as_str).unwrap_or(id);
         let mut entries: Vec<Value> = packages
             .iter()
-            .filter(|row| personal_language(row).as_deref() == Some(id.as_str()))
+            .filter(|row| personal_language(row).as_deref() == Some(language))
             .map(|row| entry(row.get("id"), true))
             .collect();
         entries.extend(list.into_iter().filter(|entry| !has(&personal_ids, entry.get("id"))));
@@ -979,6 +1156,12 @@ mod tests {
                 "applyToEveryProfile" => outcome(apply_to_every_profile(arg(0), &patch(1))),
                 "activeProfileId" => json!({ "ok": active_profile_id(arg(0), arg(1)) }),
                 "normaliseLanguageSelection" => json!({ "ok": normalise_language_selection(arg(0)) }),
+                "japaneseProfileId" => json!({ "ok": japanese_profile_id(arg(0)) }),
+                "applyProfileNamePatch" => outcome(apply_profile_name_patch(
+                    arg(0),
+                    arg(1).unwrap_or(&Value::Null),
+                    arg(2).and_then(Value::as_str).unwrap_or_default(),
+                )),
                 "newProfileSettings" => {
                     let mut counter = 0;
                     let language = arg(1).and_then(Value::as_str).and_then(registry::get);
@@ -1002,6 +1185,7 @@ mod tests {
                         &packages,
                         arg(2).and_then(Value::as_str).unwrap_or_default(),
                         array(arg(3)),
+                        &object(arg(4)),
                     ) {
                         Ok(state) => json!({ "ok": state }),
                         Err(refused) => json!({ "error": refused.error, "code": refused.code }),

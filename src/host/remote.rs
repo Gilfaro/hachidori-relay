@@ -104,11 +104,11 @@ pub(crate) const RECOMMENDED: [Recommended; 5] = [
 ];
 
 /// `installedRecommendedDictionary`: the installed package of `source`, by its
-/// catalogue source or its exact update index.
+/// catalogue source or its canonical update index.
 pub(crate) fn installed<'a>(source: &Recommended, dictionaries: &'a [Value]) -> Option<&'a Value> {
     dictionaries.iter().find(|dictionary| {
         dictionary.get("sourceId").and_then(Value::as_str) == Some(source.source_id)
-            || source.index_url.is_some_and(|url| dictionary.get("indexUrl").and_then(Value::as_str) == Some(url))
+            || source.index_url.is_some_and(|url| https_url(dictionary.get("indexUrl")).as_deref() == Some(url))
     })
 }
 
@@ -120,10 +120,75 @@ pub(crate) fn recommended(source_id: Option<&str>) -> Option<&'static Recommende
     RECOMMENDED.iter().find(|entry| Some(entry.source_id) == source_id)
 }
 
-/// `httpsUrl`: the URL's `href` when it is HTTPS without credentials.
+/// Collapses runs of `/` in `url`'s path (`//yomitan//index.json` -> `/yomitan/index.json`),
+/// leaving scheme, host, query, fragment and percent-encoded `%2F` untouched.
+fn collapse_path_slashes(url: &mut Url) {
+    let path = url.path();
+    if !path.contains("//") {
+        return;
+    }
+    let mut collapsed = String::with_capacity(path.len());
+    let mut prev_slash = false;
+    for ch in path.chars() {
+        if ch == '/' {
+            if !prev_slash {
+                collapsed.push('/');
+            }
+            prev_slash = true;
+        } else {
+            collapsed.push(ch);
+            prev_slash = false;
+        }
+    }
+    url.set_path(&collapsed);
+}
+
+/// `httpsUrl`: the canonical HTTPS URL without credentials, with consecutive
+/// path slashes collapsed to a single `/`.
 pub(crate) fn https_url(value: Option<&Value>) -> Option<String> {
-    let url = Url::parse(&js::to_string(value)).ok()?;
-    (url.scheme() == "https" && url.username().is_empty() && url.password().is_none()).then(|| url.to_string())
+    let mut url = Url::parse(&js::to_string(value)).ok()?;
+    if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
+        return None;
+    }
+    collapse_path_slashes(&mut url);
+    Some(url.to_string())
+}
+
+/// Canonicalizes an HTTPS URL without credentials; keeps any other non-empty
+/// string as-is, and returns `null` for empty or non-string values.
+pub(crate) fn canonical_url(value: Option<&Value>) -> Value {
+    let Some(text) = value.and_then(Value::as_str).filter(|text| !text.is_empty()) else {
+        return Value::Null;
+    };
+    https_url(Some(&Value::from(text))).map_or_else(|| Value::from(text), Value::from)
+}
+
+/// Rewrites non-canonical HTTPS `indexUrl` / `downloadUrl` fields on one
+/// dictionary entry in place. Returns whether anything changed.
+pub(crate) fn canonicalize_dictionary_urls(dictionary: &mut Value) -> bool {
+    let Some(fields) = dictionary.as_object_mut() else { return false };
+    let mut changed = false;
+    for key in ["indexUrl", "downloadUrl"] {
+        if let Some(current) = fields.get(key).and_then(Value::as_str)
+            && let Some(canonical) = https_url(Some(&Value::from(current)))
+            && canonical != current
+        {
+            fields.insert(key.to_owned(), Value::from(canonical));
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Rewrites non-canonical HTTPS `indexUrl` / `downloadUrl` fields across a
+/// `dictionaryState` value in place. Returns whether anything changed.
+pub(crate) fn canonicalize_state_urls(state: &mut Value) -> bool {
+    let Some(dictionaries) = state.get_mut("dictionaries").and_then(Value::as_array_mut) else { return false };
+    let mut changed = false;
+    for dictionary in dictionaries {
+        changed |= canonicalize_dictionary_urls(dictionary);
+    }
+    changed
 }
 
 /// `assertRecommendedDictionary`, of the imported package's report and index.
@@ -137,7 +202,11 @@ pub(crate) fn assert_recommended(
     if !(source.title_pattern)(title) {
         return Err(format!("{} archive did not match its expected title", source.name));
     }
-    if index_url.as_str() != source.index_url {
+    let matches_index = match source.index_url {
+        Some(expected) => https_url(Some(index_url)).as_deref() == Some(expected),
+        None => index_url.as_str().is_none(),
+    };
+    if !matches_index {
         return Err(format!("{} archive did not match its expected update source", source.name));
     }
     if revision.as_str().is_none_or(str::is_empty) {
@@ -182,18 +251,28 @@ pub(crate) fn matches(dictionary: Option<&Value>, fingerprint: &Value) -> bool {
         let other = path.iter().try_fold(fingerprint, |value, key| value.get(*key));
         js::strict_eq(value, other)
     };
+    let same_url = |key: &str| {
+        let other = fingerprint.get("source").and_then(|source| source.get(key));
+        current["source"].get(key).and_then(Value::as_str).is_some_and(|url| https_url(other).as_deref() == Some(url))
+    };
     ["id", "path", "revision"].iter().all(|key| same(current.get(*key), &[key]))
-        && ["kind", "sourceId", "indexUrl", "downloadUrl"].iter().all(|key| same(current["source"].get(*key), &["source", key]))
+        && ["kind", "sourceId"].iter().all(|key| same(current["source"].get(*key), &["source", key]))
+        && same_url("indexUrl")
+        && same_url("downloadUrl")
 }
 
 /// `recommendedAssetUrlMatches`: `value` is the declared URL, or a GitHub release
 /// asset of the source's repository with the same file name.
 fn asset_url_matches(source: &Recommended, value: Option<&str>, declared: &str, asset: &str) -> bool {
-    let Some(final_url) = value.and_then(|value| Url::parse(value).ok()) else { return false };
+    let Some(mut final_url) = value.and_then(|value| Url::parse(value).ok()) else { return false };
     if final_url.scheme() != "https" || !final_url.username().is_empty() || final_url.password().is_some() {
         return false;
     }
-    if Url::parse(declared).is_ok_and(|declared| declared == final_url) {
+    collapse_path_slashes(&mut final_url);
+    if Url::parse(declared).is_ok_and(|mut declared| {
+        collapse_path_slashes(&mut declared);
+        declared == final_url
+    }) {
         return true;
     }
     let decode = |text: &str| percent_decode_str(text).decode_utf8().map(std::borrow::Cow::into_owned).ok();
@@ -619,5 +698,44 @@ connection: close
         assert!(fingerprint(&plain).is_none());
         let jitendex = json!({ "id": "j", "path": "/j", "revision": "1", "sourceId": "jitendex" });
         assert_eq!(fingerprint(&jitendex).unwrap()["source"]["downloadUrl"], RECOMMENDED[0].download_url);
+    }
+
+    #[test]
+    fn https_urls_are_canonicalized_with_collapsed_path_slashes() {
+        assert_eq!(
+            https_url(Some(&json!("https://kotu.io//yomitan//index_pitch.json"))).as_deref(),
+            Some("https://kotu.io/yomitan/index_pitch.json")
+        );
+        assert_eq!(
+            https_url(Some(&json!("HTTPS://KOTU.IO:443///yomitan//kotu_pitch.zip?ref=https://a//b#c//d"))).as_deref(),
+            Some("https://kotu.io/yomitan/kotu_pitch.zip?ref=https://a//b#c//d")
+        );
+        assert_eq!(https_url(Some(&json!("https://kotu.io/a%2F%2Fb//c%20d.json"))).as_deref(), Some("https://kotu.io/a%2F%2Fb/c%20d.json"));
+        assert_eq!(https_url(Some(&json!("http://kotu.io//yomitan//index_pitch.json"))), None);
+        assert_eq!(https_url(Some(&json!("https://user:pass@kotu.io/index.json"))), None);
+        assert_eq!(
+            canonical_url(Some(&json!("https://kotu.io//yomitan//index_pitch.json"))),
+            json!("https://kotu.io/yomitan/index_pitch.json")
+        );
+        assert_eq!(canonical_url(Some(&json!("http://example.com//a.json"))), json!("http://example.com//a.json"));
+        assert_eq!(canonical_url(Some(&json!(""))), Value::Null);
+
+        let stored = json!({ "id": "k", "path": "/dicts/k", "revision": "1", "isUpdatable": true,
+            "indexUrl": "https://kotu.io//yomitan//index_pitch.json", "downloadUrl": "https://kotu.io//yomitan//kotu_pitch.zip" });
+        let print = fingerprint(&stored).unwrap();
+        assert_eq!(print["source"]["indexUrl"], "https://kotu.io/yomitan/index_pitch.json");
+        assert_eq!(print["source"]["downloadUrl"], "https://kotu.io/yomitan/kotu_pitch.zip");
+        assert!(matches(Some(&stored), &print));
+        let mut unnormalized = print;
+        unnormalized["source"]["indexUrl"] = json!("https://kotu.io//yomitan//index_pitch.json");
+        unnormalized["source"]["downloadUrl"] = json!("https://kotu.io//yomitan//kotu_pitch.zip");
+        assert!(matches(Some(&stored), &unnormalized));
+
+        let mut state = json!({ "dictionaries": [stored, { "id": "plain", "path": "/p", "revision": "1" }] });
+        assert!(canonicalize_state_urls(&mut state));
+        assert_eq!(state["dictionaries"][0]["indexUrl"], "https://kotu.io/yomitan/index_pitch.json");
+        assert_eq!(state["dictionaries"][0]["downloadUrl"], "https://kotu.io/yomitan/kotu_pitch.zip");
+        assert!(state["dictionaries"][1].get("indexUrl").is_none());
+        assert!(!canonicalize_state_urls(&mut state));
     }
 }

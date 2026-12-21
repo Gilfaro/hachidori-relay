@@ -31,6 +31,10 @@ pub(crate) const LINKED_ANKI_CAPABILITY: &str = "linked-anki-v2";
 /// The capability of a linked client that mines with the first Template and edits
 /// its legacy Anki fields and Custom Links.
 pub(crate) const LEGACY_LINKED_ANKI_CAPABILITY: &str = "linked-anki-v1";
+/// More custom buttons (`LINKED_BUTTONS_CAPABILITY`): a client that keeps action
+/// and script buttons, icons and Anki buttons' marker substitutions, and mines
+/// with a button's substitutions.
+pub(crate) const LINKED_BUTTONS_CAPABILITY: &str = "linked-buttons-v1";
 
 pub(crate) const OPTIONS_KEY: &str = "options";
 const LEGACY_DICTIONARIES_KEY: &str = "dictionaries";
@@ -159,6 +163,12 @@ fn state_read(storage: &impl Storage) -> Map<String, Value> {
     let stored_options = storage.read(OPTIONS_KEY);
     if profiles::has_profiles(stored_options.as_ref()) {
         read.insert("languages".to_owned(), Value::from(profile_worker::distinct_languages(stored_options.as_ref())));
+        // Each profile's language, which places its personal package (upstream docs/profiles.md 5.1).
+        let languages: Map<String, Value> = profile_worker::profile_languages(stored_options.as_ref())
+            .into_iter()
+            .map(|(id, language)| (id, Value::from(language)))
+            .collect();
+        read.insert("profileLanguages".to_owned(), Value::Object(languages));
     }
     read
 }
@@ -561,6 +571,9 @@ fn options_write_storage(storage: &impl Storage, message: &Value) -> profile_wor
     if let Some(pack_settings) = message.get("packSettings") {
         profiles::apply_pack_settings_patch(stored.as_ref(), Some(pack_settings), JAPANESE)?;
     }
+    if let Some(name) = message.get("profileName") {
+        profiles::apply_profile_name_patch(stored.as_ref(), name, JAPANESE)?;
+    }
     let mut current = options::project_stored(stored.as_ref());
     current.insert("revision".to_owned(), js::number(revision));
     if !strict_eq(message.get("baseRevision"), Some(&js::number(revision))) {
@@ -593,8 +606,11 @@ fn options_write_storage(storage: &impl Storage, message: &Value) -> profile_wor
 /// `compatibleLinkedWorkerMessage`: an options write from a client that predates
 /// Templates and Custom Buttons edits them as its legacy fields.
 fn compatible_options_message(storage: &impl Storage, message: &Value, capabilities: &[String]) -> profile_worker::Result<Value> {
-    if capabilities.iter().any(|capability| capability == LINKED_ANKI_CAPABILITY) {
+    if capabilities.iter().any(|capability| capability == LINKED_BUTTONS_CAPABILITY) {
         return Ok(message.clone());
+    }
+    if capabilities.iter().any(|capability| capability == LINKED_ANKI_CAPABILITY) {
+        return older_reader_buttons(storage, message);
     }
     let Some(patch) = message.get("options").and_then(Value::as_object) else { return Ok(message.clone()) };
     let rich_anki = patch.get("anki").and_then(Value::as_object).is_some_and(|anki| anki.contains_key("templates"));
@@ -617,6 +633,66 @@ fn compatible_options_message(storage: &impl Storage, message: &Value, capabilit
     let mut message = message.clone();
     message["options"] = Value::Object(compatible);
     Ok(message)
+}
+
+/// `olderReaderButtons`: a reading browser with Templates and custom buttons but
+/// not More custom buttons (linked-anki-v2 without linked-buttons-v1).
+fn older_reader_buttons(storage: &impl Storage, message: &Value) -> profile_worker::Result<Value> {
+    let Some(buttons) = message.get("options").and_then(Value::as_object).and_then(|patch| patch.get("customButtons")) else {
+        return Ok(message.clone());
+    };
+    if !buttons.is_array() {
+        return Ok(message.clone());
+    }
+    let incoming = options::validate_patch(Some(&json!({ "customButtons": buttons })))?;
+    let incoming = incoming["customButtons"].as_array().map_or(&[][..], Vec::as_slice);
+    let stored = storage.read(OPTIONS_KEY);
+    let profile_id = message.get("profileId").and_then(Value::as_str).unwrap_or(JAPANESE);
+    let current = profiles::project_options(stored.as_ref(), profile_id, false);
+    let current = current.get("customButtons").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+    let mut message = message.clone();
+    message["options"]["customButtons"] = Value::Array(merge_custom_buttons_from_older_reader(current, incoming));
+    Ok(message)
+}
+
+/// `mergeCustomButtonsFromOlderReader`: a reading browser without More custom
+/// buttons saves the buttons it knows, link and plain Anki buttons. Its list
+/// replaces those; this host's action and script buttons stay where they
+/// were, and a button it saved keeps the icon and marker substitutions it
+/// could not see.
+fn merge_custom_buttons_from_older_reader(current: &[Value], incoming: &[Value]) -> Vec<Value> {
+    let kept: Vec<Value> = incoming
+        .iter()
+        .map(|button| {
+            let Some(stored) = current.iter().rev().find(|stored| stored["id"] == button["id"]) else { return button.clone() };
+            if stored["type"] != button["type"] {
+                return button.clone();
+            }
+            let mut button = button.clone();
+            if let Some(icon) = stored.get("icon").filter(|icon| js::truthy(Some(icon))) {
+                button["icon"] = icon.clone();
+            }
+            if let Some(markers) = stored.get("markers").filter(|markers| js::truthy(Some(markers)))
+                && button["type"] == "anki"
+                && stored["templateId"] == button["templateId"]
+            {
+                button["markers"] = markers.clone();
+            }
+            button
+        })
+        .collect();
+    let known = |button: &Value| matches!(button["type"].as_str(), Some("link" | "anki"));
+    let mut kept = kept.into_iter();
+    let mut merged = Vec::new();
+    for button in current {
+        if !known(button) {
+            merged.push(button.clone());
+        } else if let Some(next) = kept.next() {
+            merged.push(next);
+        }
+    }
+    merged.extend(kept);
+    merged
 }
 
 /// `mergeLegacyCustomLinks`: legacy links edited in place keep their buttons' identities.
@@ -682,9 +758,14 @@ fn merge_legacy_links(current: &[Value], links: &Value) -> Result<Vec<Value>> {
 /// `mergeLegacyAnki`: the legacy fields edit the first Template.
 fn merge_legacy_anki(current: &Value, legacy: &Value) -> Value {
     let templates = current["templates"].as_array().map_or(&[][..], Vec::as_slice);
-    let mut first = Map::new();
-    first.insert("id".to_owned(), templates.first().map_or(Value::Null, |template| template["id"].clone()));
-    first.insert("name".to_owned(), templates.first().map_or(Value::Null, |template| template["name"].clone()));
+    // `{ ...current.templates[0], ...legacy }`: the Template keeps what the
+    // legacy fields do not hold, such as its `kanji` mark (#790).
+    let mut first = templates.first().and_then(Value::as_object).cloned().unwrap_or_else(|| {
+        let mut first = Map::new();
+        first.insert("id".to_owned(), Value::Null);
+        first.insert("name".to_owned(), Value::Null);
+        first
+    });
     for key in options::ANKI_TEMPLATE_CONFIG_KEYS {
         first.insert(key.to_owned(), legacy.get(key).cloned().unwrap_or(Value::Null));
     }

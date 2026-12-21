@@ -216,7 +216,7 @@ fn push_declaration(list: &mut Vec<Declaration>, text: &str) {
 /// Whitespace runs outside strings as one space.
 fn collapse(text: &str) -> String {
     let list = dom::declarations(&format!("x:{text}"));
-    list.into_iter().next().map(|(_, value)| value).unwrap_or_default()
+    list.into_iter().next().map_or_default(|(_, value)| value)
 }
 
 /// A declaration block's `cssText`.
@@ -873,7 +873,7 @@ impl<'a> At<'a, '_> {
     }
 
     fn siblings(&self) -> Vec<&'a Element> {
-        self.parent().map(|parent| parent.children.iter().filter_map(Node::as_element).collect()).unwrap_or_default()
+        self.parent().map_or_default(|parent| parent.children.iter().filter_map(Node::as_element).collect())
     }
 
     fn position(&self) -> Option<usize> {
@@ -1054,7 +1054,7 @@ struct Index {
 
 impl Index {
     fn file(&mut self, selector: &Selector, at: (usize, usize)) {
-        let last = selector.compounds.last().map(|(_, compound)| compound.as_slice()).unwrap_or_default();
+        let last = selector.compounds.last().map_or_default(|(_, compound)| compound.as_slice());
         let id = last.iter().find_map(|simple| if let Simple::Id(id) = simple { Some(id) } else { None });
         let class = last.iter().find_map(|simple| if let Simple::Class(class) = simple { Some(class) } else { None });
         let exact = last.iter().find_map(|simple| match simple {
@@ -1151,7 +1151,7 @@ impl Sheet {
 
     /// The selectors of `pseudo` that `element` could match, in sheet order.
     fn candidates(&self, element: &Element, pseudo: Option<&str>) -> Vec<(usize, usize)> {
-        self.indexes.iter().find(|(own, _)| own.as_deref() == pseudo).map(|(_, index)| index.candidates(element)).unwrap_or_default()
+        self.indexes.iter().find(|(own, _)| own.as_deref() == pseudo).map_or_default(|(_, index)| index.candidates(element))
     }
 
     /// Rule `best.0`'s declarations, at specificity `best.1`.

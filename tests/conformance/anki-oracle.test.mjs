@@ -412,6 +412,11 @@ function templateSteps(fake) {
     message.request = { ...message.request, templateId: id };
     return message;
   };
+  const forButton = (id, buttonId, build, key = (side) => side.keys?.[`${id}#${buttonId}`] ?? "") => (side) => {
+    const message = build({ ...side, key: key(side) });
+    message.request = { ...message.request, templateId: id, buttonId };
+    return message;
+  };
   return [
     // A Templates write carries the first one's fields too, as the extension's projection does.
     { message: optionsWrite(() => ({ anki: { url, apiKey, templates, ...firstTemplate } })), revision: true, key: true,
@@ -438,6 +443,31 @@ function templateSteps(fake) {
     { message: forTemplate("nope", preflight("蛸", "たこ")) },
     { message: (side) => anki("hd_anki_browse", { configKey: side.keys.basic, expression: "蛸", templateId: "basic" }) },
     { message: (side) => anki("hd_anki_browse", { configKey: side.keys.basic, expression: "蛸" }) },
+    // More custom buttons: an Anki button whose marker substitutions write the
+    // reading where its Template writes {expression}. Its notes are Anki's exact
+    // first-field matches, never the word index's, and a button that is gone,
+    // moved or malformed is refused.
+    { message: optionsWrite(() => ({ customButtons: [
+      { id: "reading", type: "anki", label: "Reading", templateId: "default", markers: { expression: "reading" } },
+      { id: "plain", type: "anki", label: "Plain", templateId: "default" },
+    ] })), revision: true, key: true, templateKeys: ["default#reading"] },
+    { message: anki("hd_anki_status", undefined, { templateId: "default", buttonId: "reading" }) },
+    { message: anki("hd_anki_status", undefined, { templateId: "basic", buttonId: "reading" }) },
+    { message: anki("hd_anki_status", undefined, { templateId: "default", buttonId: "plain" }) },
+    { message: anki("hd_anki_status", undefined, { templateId: "default", buttonId: "gone" }) },
+    { message: anki("hd_anki_status", undefined, { templateId: "default", buttonId: "" }) },
+    { message: anki("hd_anki_view", { ...term("蛸"), templateId: "default", buttonId: "reading" }) },
+    { message: forButton("default", "reading", preflight("蛸", "たこ")) },
+    { message: forButton("default", "reading", submit("蛸", "たこ")), mutates: true },
+    { message: forButton("default", "reading", preflight("蛸", "たこ")) },
+    { message: forButton("default", "reading", submit("蛸", "たこ")), mutates: true },
+    { message: (side) => anki("hd_anki_browse", { configKey: side.keys["default#reading"], expression: "蛸", templateId: "default",
+      buttonId: "reading" }) },
+    { message: (side) => anki("hd_anki_browse", { configKey: side.keys["default#reading"], noteIds: [1, 3, 999_999],
+      templateId: "default", buttonId: "reading" }) },
+    { message: (side) => anki("hd_anki_browse", { configKey: side.keys["default#reading"], noteIds: [999_999],
+      templateId: "default", buttonId: "reading" }) },
+    { message: forButton("default", "reading", preflight("鮭", "さけ"), side => side.keys.default) },
   ];
 }
 
@@ -799,7 +829,11 @@ test("the relay answers Anki requests as the extension's service worker does", {
           })());
         side.key = (await status()).configKey ?? "";
         side.keys = {};
-        for (const id of step.templateKeys ?? []) side.keys[id] = (await status({ templateId: id })).configKey ?? "";
+        // "template#button" reads a custom Anki button's key.
+        for (const id of step.templateKeys ?? []) {
+          const [templateId, buttonId] = id.split("#");
+          side.keys[id] = (await status({ templateId, ...(buttonId === undefined ? {} : { buttonId }) })).configKey ?? "";
+        }
       }
     }
     const label = JSON.stringify(typeof step.message === "function" ? step.message(sides.relay) : step.message).slice(0, 160);

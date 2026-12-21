@@ -184,12 +184,12 @@ impl Element {
 
     /// The inline style's declarations, in order.
     pub(crate) fn style(&self) -> Vec<(String, String)> {
-        self.attribute("style").map(declarations).unwrap_or_default()
+        self.attribute("style").map_or_default(declarations)
     }
 
     /// `style.getPropertyValue`.
     pub(crate) fn style_value(&self, property: &str) -> String {
-        self.style().into_iter().find(|(name, _)| name == property).map(|(_, value)| value).unwrap_or_default()
+        self.style().into_iter().find(|(name, _)| name == property).map_or_default(|(_, value)| value)
     }
 
     /// `style.setProperty(property, value)`: an empty value removes it.

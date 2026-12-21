@@ -319,34 +319,28 @@ fn cloze_fields(model: &Value) -> Vec<String> {
             _ => rest = &rest[start + 1..],
         }
     }
-    model["flds"]
-        .as_array()
-        .map(|fields| {
-            fields
-                .iter()
-                .filter_map(|field| field["name"].as_str())
-                .filter(|name| referenced.contains(&name.to_lowercase()))
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default()
+    model["flds"].as_array().map_or_default(|fields| {
+        fields
+            .iter()
+            .filter_map(|field| field["name"].as_str())
+            .filter(|name| referenced.contains(&name.to_lowercase()))
+            .map(str::to_owned)
+            .collect()
+    })
 }
 
 /// `clozeRule`: why Anki refused the note's cloze deletions, in Anki's order.
 fn cloze_rule(model: &Value, note: &Note, refused: &str, templates: &Templates) -> Option<String> {
     let values: HashMap<String, &str> = note.fields.iter().map(|(name, value)| (name.to_lowercase(), value.as_str())).collect();
-    let deletions: Vec<(&str, &str)> = model["flds"]
-        .as_array()
-        .map(|fields| {
-            fields
-                .iter()
-                .filter_map(|field| field["name"].as_str())
-                .filter_map(|name| {
-                    cloze_deletion(values.get(&name.to_lowercase()).copied().unwrap_or_default()).map(|deletion| (name, deletion))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let deletions: Vec<(&str, &str)> = model["flds"].as_array().map_or_default(|fields| {
+        fields
+            .iter()
+            .filter_map(|field| field["name"].as_str())
+            .filter_map(|name| {
+                cloze_deletion(values.get(&name.to_lowercase()).copied().unwrap_or_default()).map(|deletion| (name, deletion))
+            })
+            .collect()
+    });
     let model_name = format!("“{}”", note.model);
     if model["type"].as_i64() != Some(MODEL_CLOZE) {
         let &(field, deletion) = deletions.first()?;

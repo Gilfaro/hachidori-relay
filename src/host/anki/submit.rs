@@ -76,7 +76,7 @@ fn add_note_context(error: Failure, note: &Note) -> Failure {
     if !error.message.to_lowercase().contains("cannot create note because it is empty") {
         return error;
     }
-    let (first_field, first_value) = note.fields.first().map(|(name, value)| (name.as_str(), value.as_str())).unwrap_or_default();
+    let (first_field, first_value) = note.fields.first().map_or_default(|(name, value)| (name.as_str(), value.as_str()));
     let stripped = if js::trim(first_value).is_empty() { "" } else { " once Anki stripped its formatting" };
     let detail = format!(
         "Anki refused the note for deck “{}”, note type “{}” because its first field “{first_field}” is empty{stripped}.",
@@ -459,12 +459,11 @@ impl Anki {
         expression: Option<&Value>,
     ) -> Map<String, Value> {
         let config = &prepared.current.config;
-        let note_ids: Vec<i64> = if index::source(config).is_none() {
+        let note_ids: Vec<i64> = if index::mining_source(config).is_none() {
             duplicates::find_duplicates(invoke, note, &prepared.first_field, config)
-                .map(|found| found.iter().map(|found| found.note_id).collect())
-                .unwrap_or_default()
+                .map_or_default(|found| found.iter().map(|found| found.note_id).collect())
         } else {
-            self.index.find(self, config, expression, invoke, true).map(|found| found.note_ids).unwrap_or_default()
+            self.index.find(self, config, expression, invoke, true).map_or_default(|found| found.note_ids)
         };
         let first = &prepared.first_field;
         let value = duplicates::field(fields, first).or_else(|| duplicates::field(&note.fields, first)).unwrap_or_default();

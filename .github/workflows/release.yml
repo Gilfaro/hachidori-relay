@@ -41,8 +41,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           submodules: recursive
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: 1.100.1
           targets: ${{ matrix.target }}
       # Hoshidicts is C++23 and uses std::ranges::to, which needs GCC 14; Ubuntu 24.04
       # defaults to GCC 13 but has 14 preinstalled.

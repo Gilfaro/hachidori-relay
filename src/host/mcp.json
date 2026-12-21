@@ -1,0 +1,898 @@
+{
+ "version": "0.6.0",
+ "defaults": {
+  "scanLength": 16,
+  "maxResults": 32,
+  "hoverEnabled": true,
+  "onlyScanJapaneseText": true,
+  "googleDocs": true,
+  "personalDictionaryEnabled": true,
+  "showNoResultNotice": true,
+  "lookupMode": "activationSticky",
+  "activationKey": "Shift",
+  "definitionLookupMode": "inherit",
+  "scanDelayMs": 0,
+  "definitionScanDelayMs": null,
+  "popupHideDelayMs": 160,
+  "hidePopupOnCursorExit": false,
+  "hidePopupOnCursorExitDelayMs": 160,
+  "showMetadataOnlyResults": false,
+  "popupNestingMaxDepth": 10,
+  "popupTheme": "default",
+  "popupThemeVariant": "auto",
+  "popupToolbarPosition": "auto",
+  "customPopupCss": "",
+  "userScripts": [],
+  "customLinks": [],
+  "customButtons": [],
+  "audioSources": [
+   {
+    "id": "default-tts",
+    "type": "text-to-speech-reading",
+    "enabled": true,
+    "url": "",
+    "voice": ""
+   }
+  ],
+  "audioAutoplay": false,
+  "anki": {
+   "url": "http://127.0.0.1:8765",
+   "apiKey": "",
+   "templates": [
+    {
+     "id": "default",
+     "name": "Default",
+     "deck": "Default",
+     "model": "",
+     "tags": [
+      "hachidori"
+     ],
+     "fields": {
+      "expression": "",
+      "reading": "",
+      "definition": "",
+      "sentence": "",
+      "frequency": "",
+      "pitch": "",
+      "audio": "",
+      "screenshot": ""
+     },
+     "duplicateScope": "model",
+     "duplicateBehavior": "prevent",
+     "captureScreenshot": true,
+     "fieldTemplates": null
+    }
+   ],
+   "deck": "Default",
+   "model": "",
+   "tags": [
+    "hachidori"
+   ],
+   "fields": {
+    "expression": "",
+    "reading": "",
+    "definition": "",
+    "sentence": "",
+    "frequency": "",
+    "pitch": "",
+    "audio": "",
+    "screenshot": ""
+   },
+   "duplicateScope": "model",
+   "duplicateBehavior": "prevent",
+   "captureScreenshot": true,
+   "fieldTemplates": null
+  },
+  "smallerAnkiCards": false,
+  "youtubeMining": true,
+  "videoAudioFormat": "mp3",
+  "videoAudioBitrate": 64,
+  "videoImageFormat": "gif",
+  "videoImageQuality": 70,
+  "experimental": {
+   "netflixMining": false,
+   "crunchyrollMining": false,
+   "avifScreenshots": false,
+   "multipleLanguages": false,
+   "profiles": false
+  },
+  "popupWidthPx": 560,
+  "popupHeightPx": 420,
+  "popupScalePercent": 100,
+  "popupOpacityPercent": 85,
+  "sourceHighlightEnabled": true,
+  "showPopupAudioButton": true,
+  "popupColumns": 1,
+  "glossaryLayoutMode": "default",
+  "showLookupCounts": true,
+  "definitionBlurCountEnabled": false,
+  "definitionBlurAnkiMature": false,
+  "definitionBlurFrequencyEnabled": false,
+  "definitionBlurFrequencyDictionary": "",
+  "definitionBlurFrequencyOrder": "auto",
+  "definitionBlurFrequencyThreshold": 10000,
+  "definitionBlurDirection": "atLeast",
+  "definitionBlurThreshold": 5,
+  "definitionBlurReveal": "timed",
+  "definitionBlurDelayMs": 5000,
+  "wordHighlightEnabled": false,
+  "wordHighlightUnknown": true,
+  "wordHighlightLearning": true,
+  "wordHighlightKnown": false,
+  "wordHighlightIgnored": false,
+  "wordHighlightStyle": "underline",
+  "wordHighlightNoteTypes": [],
+  "showCompactDefinitionSummary": false,
+  "compactDefinitionSummaryCount": 3,
+  "compactDefinitionSummaryDictionary": "",
+  "popupImageSource": null,
+  "imageHoverPreview": "large",
+  "averageFrequency": false,
+  "showFrequencyTagsWithAverage": false,
+  "showFrequencyDictionaryNames": false,
+  "compactFrequencyNumbers": false,
+  "showPitchAccentFurigana": true,
+  "pitchAccentFuriganaDictionary": "",
+  "pitchAccentFuriganaStyle": "contour",
+  "showPitchAccentBadge": true,
+  "showPitchAccentDictionaryNames": true,
+  "showPitchAccentText": true,
+  "showPitchAccentPosition": true,
+  "showPitchAccentGraph": false,
+  "pitchAccentLongEi": false,
+  "showPitchAccentColors": false,
+  "hidePopupGrammarTags": true,
+  "kanjiClickDictionary": "",
+  "frequencyDictionary": "",
+  "frequencyOrder": "auto",
+  "automaticBackupDays": 2,
+  "useLessRamByDefault": false,
+  "lowMemoryMode": false,
+  "dictionaryEntryStorage": "auto",
+  "dictionaryIndexStorage": "auto",
+  "showToolbarSearchButton": true,
+  "searchClickLookup": false,
+  "searchRomajiConversion": true,
+  "searchWindowWidthPx": 600,
+  "searchWindowHeightPx": 640,
+  "searchHistoryEnabled": false,
+  "searchHistoryLimit": 10000,
+  "keybinds": [
+   {
+    "action": "close",
+    "argument": "",
+    "key": "Escape",
+    "modifiers": [],
+    "scopes": [
+     "popup"
+    ],
+    "enabled": true
+   },
+   {
+    "action": "previousEntry",
+    "argument": "3",
+    "key": "PageUp",
+    "modifiers": [
+     "alt"
+    ],
+    "scopes": [
+     "popup"
+    ],
+    "enabled": true
+   },
+   {
+    "action": "nextEntry",
+    "argument": "3",
+    "key": "PageDown",
+    "modifiers": [
+     "alt"
+    ],
+    "scopes": [
+     "popup"
+    ],
+    "enabled": true
+   },
+   {
+    "action": "lastEntry",
+    "argument": "",
+    "key": "End",
+    "modifiers": [
+     "alt"
+    ],
+    "scopes": [
+     "popup"
+    ],
+    "enabled": true
+   },
+   {
+    "action": "firstEntry",
+    "argument": "",
+    "key": "Home",
+    "modifiers": [
+     "alt"
+    ],
+    "scopes": [
+     "popup"
+    ],
+    "enabled": true
+   },
+   {
+    "action": "previousEntry",
+    "argument": "1",
+    "key": "ArrowUp",
+    "modifiers": [
+     "alt"
+    ],
+    "scopes": [
+     "popup"
+    ],
+    "enabled": true
+   },
+   {
+    "action": "nextEntry",
+    "argument": "1",
+    "key": "ArrowDown",
+    "modifiers": [
+     "alt"
+    ],
+    "scopes": [
+     "popup"
+    ],
+    "enabled": true
+   },
+   {
+    "action": "historyBackward",
+    "argument": "",
+    "key": "KeyB",
+    "modifiers": [
+     "alt"
+    ],
+    "scopes": [
+     "popup"
+    ],
+    "enabled": true
+   },
+   {
+    "action": "historyForward",
+    "argument": "",
+    "key": "KeyF",
+    "modifiers": [
+     "alt"
+    ],
+    "scopes": [
+     "popup"
+    ],
+    "enabled": true
+   },
+   {
+    "action": "addNote",
+    "argument": "",
+    "key": "KeyE",
+    "modifiers": [
+     "alt"
+    ],
+    "scopes": [
+     "popup"
+    ],
+    "enabled": true
+   },
+   {
+    "action": "playAudio",
+    "argument": "",
+    "key": "KeyP",
+    "modifiers": [
+     "alt"
+    ],
+    "scopes": [
+     "popup"
+    ],
+    "enabled": true
+   },
+   {
+    "action": "viewNotes",
+    "argument": "",
+    "key": "KeyV",
+    "modifiers": [
+     "alt"
+    ],
+    "scopes": [
+     "popup"
+    ],
+    "enabled": true
+   },
+   {
+    "action": "previousEntry",
+    "argument": "1",
+    "key": "WheelUp",
+    "modifiers": [
+     "alt"
+    ],
+    "scopes": [
+     "popup"
+    ],
+    "enabled": true
+   },
+   {
+    "action": "nextEntry",
+    "argument": "1",
+    "key": "WheelDown",
+    "modifiers": [
+     "alt"
+    ],
+    "scopes": [
+     "popup"
+    ],
+    "enabled": true
+   },
+   {
+    "action": "searchPreviousLine",
+    "argument": "",
+    "key": "ArrowUp",
+    "modifiers": [],
+    "scopes": [
+     "search"
+    ],
+    "enabled": true
+   },
+   {
+    "action": "searchNextLine",
+    "argument": "",
+    "key": "ArrowDown",
+    "modifiers": [],
+    "scopes": [
+     "search"
+    ],
+    "enabled": true
+   },
+   {
+    "action": "searchPreviousWord",
+    "argument": "",
+    "key": "ArrowLeft",
+    "modifiers": [],
+    "scopes": [
+     "search"
+    ],
+    "enabled": true
+   },
+   {
+    "action": "searchNextWord",
+    "argument": "",
+    "key": "ArrowRight",
+    "modifiers": [],
+    "scopes": [
+     "search"
+    ],
+    "enabled": true
+   },
+   {
+    "action": "searchRowUp",
+    "argument": "",
+    "key": "ArrowUp",
+    "modifiers": [],
+    "scopes": [
+     "search"
+    ],
+    "enabled": true
+   },
+   {
+    "action": "searchRowDown",
+    "argument": "",
+    "key": "ArrowDown",
+    "modifiers": [],
+    "scopes": [
+     "search"
+    ],
+    "enabled": true
+   },
+   {
+    "action": "addNote",
+    "argument": "",
+    "key": "Enter",
+    "modifiers": [],
+    "scopes": [
+     "search"
+    ],
+    "enabled": true
+   }
+  ]
+ },
+ "globalOptionKeys": [
+  "hoverEnabled",
+  "googleDocs",
+  "customPopupCss",
+  "userScripts",
+  "smallerAnkiCards",
+  "youtubeMining",
+  "experimental",
+  "videoAudioFormat",
+  "videoAudioBitrate",
+  "videoImageFormat",
+  "videoImageQuality",
+  "automaticBackupDays",
+  "useLessRamByDefault",
+  "lowMemoryMode",
+  "dictionaryEntryStorage",
+  "dictionaryIndexStorage",
+  "showToolbarSearchButton",
+  "searchClickLookup",
+  "searchRomajiConversion",
+  "searchWindowWidthPx",
+  "searchWindowHeightPx",
+  "keybinds",
+  "searchHistoryEnabled",
+  "searchHistoryLimit"
+ ],
+ "choices": {
+  "videoAudioFormat": [
+   "mp3",
+   "opus"
+  ],
+  "videoImageFormat": [
+   "gif",
+   "webp",
+   "avif"
+  ],
+  "dictionaryEntryStorage": [
+   "auto",
+   "paged",
+   "resident"
+  ],
+  "dictionaryIndexStorage": [
+   "auto",
+   "paged",
+   "resident"
+  ],
+  "lookupMode": [
+   "hover",
+   "activation",
+   "activationSticky"
+  ],
+  "definitionLookupMode": [
+   "inherit",
+   "activation",
+   "click"
+  ],
+  "popupTheme": [
+   "auto",
+   "default",
+   "miku",
+   "catppuccin-mocha",
+   "solarized-dark",
+   "dark",
+   "synthwave",
+   "halloween",
+   "forest",
+   "aqua",
+   "black",
+   "luxury",
+   "dracula",
+   "business",
+   "night",
+   "coffee",
+   "dim",
+   "sunset",
+   "abyss",
+   "girlypop",
+   "solarized-light",
+   "light",
+   "cupcake",
+   "bumblebee",
+   "emerald",
+   "corporate",
+   "retro",
+   "cyberpunk",
+   "valentine",
+   "garden",
+   "lofi",
+   "pastel",
+   "fantasy",
+   "wireframe",
+   "cmyk",
+   "autumn",
+   "acid",
+   "lemonade",
+   "winter",
+   "nord",
+   "caramellatte",
+   "silk",
+   "high-contrast",
+   "nazeka",
+   "plain",
+   "jl",
+   "bee",
+   "crystal"
+  ],
+  "popupThemeVariant": [
+   "auto",
+   "grey",
+   "beige",
+   "blue"
+  ],
+  "popupToolbarPosition": [
+   "auto",
+   "top",
+   "bottom"
+  ],
+  "frequencyOrder": [
+   "auto",
+   "ascending",
+   "descending",
+   "disabled"
+  ],
+  "definitionBlurFrequencyOrder": [
+   "auto",
+   "ascending",
+   "descending"
+  ],
+  "definitionBlurDirection": [
+   "atLeast",
+   "below"
+  ],
+  "definitionBlurReveal": [
+   "timed",
+   "hover",
+   "click"
+  ],
+  "imageHoverPreview": [
+   "off",
+   "large",
+   "all"
+  ],
+  "glossaryLayoutMode": [
+   "default",
+   "compact",
+   "compact-popup-anki"
+  ],
+  "pitchAccentFuriganaStyle": [
+   "contour",
+   "overline"
+  ],
+  "wordHighlightStyle": [
+   "underline",
+   "color",
+   "background"
+  ]
+ },
+ "numberRanges": {
+  "videoAudioBitrate": [
+   32,
+   128
+  ],
+  "videoImageQuality": [
+   1,
+   100
+  ],
+  "scanLength": [
+   1,
+   64
+  ],
+  "maxResults": [
+   1,
+   256
+  ],
+  "scanDelayMs": [
+   0,
+   5000
+  ],
+  "definitionScanDelayMs": [
+   0,
+   5000
+  ],
+  "popupHideDelayMs": [
+   0,
+   5000
+  ],
+  "hidePopupOnCursorExitDelayMs": [
+   0,
+   5000
+  ],
+  "popupNestingMaxDepth": [
+   0,
+   9007199254740991
+  ],
+  "popupWidthPx": [
+   280,
+   1200
+  ],
+  "popupHeightPx": [
+   200,
+   900
+  ],
+  "popupScalePercent": [
+   25,
+   500
+  ],
+  "popupOpacityPercent": [
+   0,
+   100
+  ],
+  "popupColumns": [
+   1,
+   4
+  ],
+  "compactDefinitionSummaryCount": [
+   1,
+   6
+  ],
+  "definitionBlurThreshold": [
+   1,
+   1000000
+  ],
+  "definitionBlurFrequencyThreshold": [
+   1,
+   9007199254740991
+  ],
+  "definitionBlurDelayMs": [
+   1000,
+   3600000
+  ],
+  "automaticBackupDays": [
+   1,
+   30
+  ],
+  "searchWindowWidthPx": [
+   200,
+   16384
+  ],
+  "searchWindowHeightPx": [
+   200,
+   16384
+  ],
+  "searchHistoryLimit": [
+   1,
+   9007199254740991
+  ]
+ },
+ "optionRequirements": {
+  "showPitchAccentFurigana": {
+   "requires": "pitchAccent",
+   "neutral": false
+  },
+  "pitchAccentFuriganaDictionary": {
+   "requires": "pitchAccent",
+   "neutral": ""
+  },
+  "pitchAccentFuriganaStyle": {
+   "requires": "pitchAccent",
+   "neutral": "contour"
+  },
+  "showPitchAccentBadge": {
+   "requires": "pitchAccent",
+   "neutral": false
+  },
+  "showPitchAccentDictionaryNames": {
+   "requires": "pitchAccent",
+   "neutral": false
+  },
+  "showPitchAccentText": {
+   "requires": "pitchAccent",
+   "neutral": false
+  },
+  "showPitchAccentPosition": {
+   "requires": "pitchAccent",
+   "neutral": false
+  },
+  "showPitchAccentGraph": {
+   "requires": "pitchAccent",
+   "neutral": false
+  },
+  "pitchAccentLongEi": {
+   "requires": "pitchAccent",
+   "neutral": false
+  },
+  "showPitchAccentColors": {
+   "requires": "pitchAccent",
+   "neutral": false
+  },
+  "kanjiClickDictionary": {
+   "requires": "characterView",
+   "neutral": ""
+  },
+  "wordHighlightEnabled": {
+   "requires": "wordHighlighting",
+   "neutral": false
+  },
+  "wordHighlightUnknown": {
+   "requires": "wordHighlighting",
+   "neutral": true
+  },
+  "wordHighlightLearning": {
+   "requires": "wordHighlighting",
+   "neutral": true
+  },
+  "wordHighlightKnown": {
+   "requires": "wordHighlighting",
+   "neutral": false
+  },
+  "wordHighlightIgnored": {
+   "requires": "wordHighlighting",
+   "neutral": false
+  },
+  "wordHighlightStyle": {
+   "requires": "wordHighlighting",
+   "neutral": "underline"
+  },
+  "wordHighlightNoteTypes": {
+   "requires": "wordHighlighting",
+   "neutral": []
+  }
+ },
+ "experimentalFeatures": [
+  {
+   "id": "netflixMining",
+   "label": "Netflix mining",
+   "description": "Add the Netflix subtitle line's audio to Anki notes with {sentence-audio} and a looping GIF of it with {gif}, and use the whole line as the sentence. Hovering a subtitle pauses the video until the pointer leaves the subtitle and the popup. Reads Netflix's subtitle files (adapted from Subadub), which Netflix may change without notice. The video's sound plays through Hachidori, which keeps the last 30 seconds in memory to cut the line from; a line you have not heard all of plays on or replays once. {screenshot} of a subtitle line is the video alone; where the video comes out black, it is Netflix's timeline preview image instead, which has lower resolution and can show a nearby moment rather than the exact frame. Reload Netflix after turning this on. Protected video can make the audio silent or the GIF black."
+  },
+  {
+   "id": "crunchyrollMining",
+   "label": "Crunchyroll mining",
+   "description": "Add the Crunchyroll subtitle line's audio to Anki notes with {sentence-audio} and a looping GIF of it with {gif}, and use the whole line as the sentence. Hovering a subtitle pauses the video until the pointer leaves the subtitle and the popup. Crunchyroll has no Japanese subtitles for Hachidori to read, so install Jimaku Player from the Script Store in Advanced → User scripts: it loads Japanese subtitles from jimaku.cc over the video and gives Hachidori their timing. The video's sound plays through Hachidori, which keeps the last 30 seconds in memory to cut the line from; a line you have not heard all of plays on or replays once. Reload Crunchyroll after turning this on. Protected video can make the audio silent or the GIF black."
+  },
+  {
+   "id": "avifScreenshots",
+   "label": "AVIF screenshots",
+   "description": "Save uncropped local Anki screenshots as smaller AVIF images when the browser supports encoding them. Encoding can take longer."
+  },
+  {
+   "id": "multipleLanguages",
+   "label": "Multiple languages",
+   "section": "languages",
+   "description": "Read other languages besides Japanese, such as English, Korean, Spanish or Arabic, each with its own dictionaries, settings, Anki Templates and pronunciation sources. Adds Languages under Advanced, where you add a language and choose the one lookups use; with two or more, the toolbar switches between them. Turning this off returns lookups to Japanese and keeps the languages you added, with their settings and dictionaries, for the next time you turn it on."
+  },
+  {
+   "id": "profiles",
+   "label": "Profiles",
+   "section": "profiles",
+   "description": "Keep several named sets of settings and dictionaries, such as one for video and one for books, and switch between them automatically by website, a held key or the popup level, as Yomitan's profiles do. Adds Profiles to Settings. Turning this off returns lookups to your default profile and keeps your profiles and their conditions for the next time you turn it on."
+  }
+ ],
+ "themes": {
+  "schema": 1,
+  "themes": [
+   {
+    "slug": "default",
+    "name": "Default",
+    "description": "The original Hachidori popup, with dictionary tabs, frequency, pitch and all your reading tools.",
+    "contentMode": "rich",
+    "benchmark": "Render 2.25 ms",
+    "benchmarkUrl": "https://github.com/bee-san/hachidori/blob/main/docs/themes/benchmark.md",
+    "designSettings": "all",
+    "language": {
+     "directions": [
+      "ltr",
+      "rtl"
+     ],
+     "presentation": true
+    }
+   },
+   {
+    "slug": "nazeka",
+    "name": "Nazeka",
+    "description": "A compact dark popup with inline readings and senses. Keeps audio and Anki actions beside the looked-up text.",
+    "contentMode": "text",
+    "benchmark": "Render 0.80 ms",
+    "benchmarkUrl": "https://github.com/bee-san/hachidori/blob/main/docs/themes/benchmark.md",
+    "designSettings": [
+     "kanjiClickDictionary"
+    ],
+    "language": {
+     "directions": [
+      "ltr",
+      "rtl"
+     ],
+     "presentation": true
+    }
+   },
+   {
+    "slug": "plain",
+    "name": "Plain",
+    "description": "Only dictionary definition text. No headings, metadata, counts, Anki or audio controls.",
+    "contentMode": "text",
+    "benchmark": "Render 0.40 ms",
+    "benchmarkUrl": "https://github.com/bee-san/hachidori/blob/main/docs/themes/benchmark.md",
+    "designSettings": [],
+    "language": {
+     "directions": [
+      "ltr",
+      "rtl"
+     ],
+     "presentation": false
+    }
+   },
+   {
+    "slug": "jl",
+    "name": "JL",
+    "description": "JL's popup with its colours and pitch marker. Each dictionary gets its own block and tab, with its own audio and Anki buttons.",
+    "contentMode": "text",
+    "benchmark": "Render 0.80 ms",
+    "benchmarkUrl": "https://github.com/bee-san/hachidori/blob/main/docs/themes/benchmark.md",
+    "designSettings": [
+     "popupOpacityPercent",
+     "kanjiClickDictionary",
+     "showPitchAccentFurigana",
+     "pitchAccentFuriganaDictionary"
+    ],
+    "language": {
+     "directions": [
+      "ltr",
+      "rtl"
+     ],
+     "presentation": true
+    }
+   },
+   {
+    "slug": "bee",
+    "name": "Bee's Theme",
+    "description": "Girlypop blush and violet on JL's compact layout, with group tabs, formatted definitions, image previews, the personal dictionary editor and custom actions.",
+    "contentMode": "rich",
+    "benchmark": "Render 1.30 ms",
+    "benchmarkUrl": "https://github.com/bee-san/hachidori/blob/main/docs/themes/bee.md",
+    "designSettings": [
+     "popupOpacityPercent",
+     "glossaryLayoutMode",
+     "kanjiClickDictionary",
+     "showFrequencyDictionaryNames",
+     "compactFrequencyNumbers",
+     "averageFrequency",
+     "showPitchAccentFurigana",
+     "pitchAccentFuriganaDictionary",
+     "pitchAccentFuriganaStyle",
+     "popupImageSource",
+     "imageHoverPreview",
+     "customButtons"
+    ],
+    "language": {
+     "directions": [
+      "ltr",
+      "rtl"
+     ],
+     "presentation": true
+    }
+   },
+   {
+    "slug": "crystal",
+    "name": "Crystal",
+    "description": "A gold frame with a blue crystal crest on FFXIV-style grey or beige, with red and gold buttons, or a retro Final Fantasy blue window. One header per word, then a framed section per dictionary with numbered senses and its own audio, Anki and Note buttons.",
+    "contentMode": "rich",
+    "benchmark": "Render 1.60 ms",
+    "benchmarkUrl": "https://github.com/bee-san/hachidori/blob/main/docs/themes/crystal.md",
+    "designSettings": [
+     "popupOpacityPercent",
+     "glossaryLayoutMode",
+     "kanjiClickDictionary",
+     "showFrequencyDictionaryNames",
+     "compactFrequencyNumbers",
+     "averageFrequency",
+     "showFrequencyTagsWithAverage",
+     "showPitchAccentFurigana",
+     "pitchAccentFuriganaDictionary",
+     "pitchAccentFuriganaStyle",
+     "popupImageSource",
+     "imageHoverPreview",
+     "customButtons"
+    ],
+    "language": {
+     "directions": [
+      "ltr",
+      "rtl"
+     ],
+     "presentation": true
+    },
+    "variants": [
+     {
+      "id": "grey",
+      "name": "Grey"
+     },
+     {
+      "id": "beige",
+      "name": "Beige"
+     },
+     {
+      "id": "blue",
+      "name": "Retro blue"
+     }
+    ]
+   }
+  ]
+ }
+}

@@ -82,11 +82,9 @@ fn direct_expression_names(config: &Map<String, Value>, names: Option<&[String]>
     } else {
         default_names = match config.get("fieldTemplates").and_then(Value::as_object) {
             Some(saved) => saved.keys().cloned().collect(),
-            None => config
-                .get("fields")
-                .and_then(Value::as_object)
-                .map(|fields| fields.values().filter_map(Value::as_str).filter(|name| !name.is_empty()).map(str::to_owned).collect())
-                .unwrap_or_default(),
+            None => config.get("fields").and_then(Value::as_object).map_or_default(|fields| {
+                fields.values().filter_map(Value::as_str).filter(|name| !name.is_empty()).map(str::to_owned).collect()
+            }),
         };
         &default_names
     };
@@ -137,10 +135,47 @@ pub(crate) struct Source {
     /// The note-type families recognised beside the configured note type, for a
     /// language without them (`[]`); `None` recognises every family.
     pub(crate) families: Option<Vec<Value>>,
+    /// Word highlighting's own note types (#700), word status's only: each note
+    /// type and the name key of the field that holds its word.
+    pub(crate) note_types: Vec<(String, String)>,
+}
+
+/// `compare`: JavaScript's string order (UTF-16 code units).
+fn compare(left: &str, right: &str) -> std::cmp::Ordering {
+    left.encode_utf16().cmp(right.encode_utf16())
+}
+
+/// `extraNoteTypes`: Word highlighting's own note types (#700), each a note
+/// type and the field that holds its word, keyed as direct fields are, once each.
+fn extra_note_types(note_types: &[Value]) -> Vec<(String, String)> {
+    let mut keyed: Vec<(String, String)> = Vec::new();
+    for entry in note_types {
+        let model = js::to_string(entry.get("noteType"));
+        let field = name_key(&js::to_string(entry.get("field")));
+        if SEARCH_OPERATORS.contains(&field.as_str()) || keyed.iter().any(|(m, f)| *m == model && *f == field) {
+            continue;
+        }
+        keyed.push((model, field));
+    }
+    keyed.sort_by(|left, right| compare(&left.0, &right.0).then_with(|| compare(&left.1, &right.1)));
+    keyed
 }
 
 /// `ankiIndexSource(config)`, or `None` for a Template the index cannot key.
 pub(crate) fn source(config: &Map<String, Value>) -> Option<Source> {
+    source_with(config, &[])
+}
+
+/// `duplicateIndex.source` as mining reads it: none for a custom button with
+/// marker substitutions, which may write another first field, so its
+/// duplicates are Anki's exact first-field search.
+pub(crate) fn mining_source(config: &Map<String, Value>) -> Option<Source> {
+    if js::truthy(config.get("markerSubstitutions")) { None } else { source(config) }
+}
+
+/// `ankiIndexSource(config, {noteTypes})`: `note_types`, given only for word
+/// status, adds notes of those note types in every deck.
+pub(crate) fn source_with(config: &Map<String, Value>, note_types: &[Value]) -> Option<Source> {
     let text = |key: &str| config.get(key).and_then(Value::as_str).unwrap_or_default();
     if text("model").is_empty() {
         return None;
@@ -174,6 +209,16 @@ pub(crate) fn source(config: &Map<String, Value>) -> Option<Source> {
         serialized.push_str(",\"families\":");
         serialized.push_str(&Value::Array(families.clone()).to_string());
     }
+    let extras = extra_note_types(note_types);
+    if !extras.is_empty() {
+        let listed: Vec<String> = extras
+            .iter()
+            .map(|(model, field)| format!("{{\"model\":{},\"field\":{}}}", Value::from(model.as_str()), Value::from(field.as_str())))
+            .collect();
+        serialized.push_str(",\"noteTypes\":[");
+        serialized.push_str(&listed.join(","));
+        serialized.push(']');
+    }
     serialized.push('}');
     Some(Source {
         key: hex(&Sha256::digest(serialized.as_bytes())),
@@ -185,6 +230,7 @@ pub(crate) fn source(config: &Map<String, Value>) -> Option<Source> {
         field_names,
         deck,
         families,
+        note_types: extras,
     })
 }
 
@@ -213,15 +259,30 @@ fn recognized_models(invoke: &Invoke<'_>, source: &Source) -> Result<Vec<Model>>
         .filter(|(model, id)| **model != source.model && positive_id(id).is_some())
         .filter_map(|(model, _)| listed_family(model, source.families.as_deref()).map(|family| (model, family)))
         .collect();
-    if candidates.is_empty() {
+    // Word highlighting's own note types count where Anki still has them and
+    // their word field.
+    let extras: Vec<&(String, String)> =
+        source.note_types.iter().filter(|(model, _)| available.get(model).and_then(positive_id).is_some()).collect();
+    let mut names: Vec<&String> = Vec::new();
+    for model in candidates.iter().map(|(model, _)| *model).chain(extras.iter().map(|(model, _)| model)) {
+        if !names.contains(&model) {
+            names.push(model);
+        }
+    }
+    if names.is_empty() {
         return Ok(models);
     }
-    let actions: Vec<Value> =
-        candidates.iter().map(|(model, _)| json!({ "action": "modelFieldNames", "params": { "modelName": model } })).collect();
+    // Each AnkiConnect request costs one poll interval, so every recognised
+    // note type's fields arrive in one `multi`.
+    let actions: Vec<Value> = names.iter().map(|model| json!({ "action": "modelFieldNames", "params": { "modelName": model } })).collect();
     let replies = gateway::multi_results(&invoke("multi", json!({ "actions": actions }), None)?)?;
+    let mut fields_of: HashMap<&String, Vec<String>> = HashMap::new();
+    for (model, reply) in names.iter().zip(&replies) {
+        fields_of.insert(model, setup::field_list(reply)?);
+    }
     let base = options::defaults()["anki"].as_object().cloned().unwrap_or_default();
-    for ((model, family), reply) in candidates.into_iter().zip(&replies) {
-        let fields = setup::field_list(reply)?;
+    for (model, family) in candidates {
+        let fields = fields_of.get(model).cloned().unwrap_or_default();
         let Some(field_templates) = setup::setup_templates(family, model, source.deck.as_deref().unwrap_or("Default"), &fields, &base)
         else {
             continue;
@@ -232,6 +293,20 @@ fn recognized_models(invoke: &Invoke<'_>, source: &Source) -> Result<Vec<Model>>
         let names = direct_expression_names(&config, Some(&fields));
         if !names.is_empty() {
             models.push(Model { name: model.clone(), fields: name_keys(&names), names });
+        }
+    }
+    for (model, field) in extras {
+        let Some(name) = fields_of.get(model).and_then(|fields| fields.iter().find(|name| name_key(name) == *field)) else { continue };
+        match models.iter_mut().find(|entry| entry.name == *model) {
+            None => models.push(Model { name: model.clone(), fields: vec![field.clone()], names: vec![name.clone()] }),
+            Some(known) if !known.fields.contains(field) => {
+                known.fields.push(field.clone());
+                known.names.push(name.clone());
+                let mut paired: Vec<(String, String)> = known.fields.drain(..).zip(known.names.drain(..)).collect();
+                paired.sort_by(|left, right| compare(&left.0, &right.0));
+                (known.fields, known.names) = paired.into_iter().unzip();
+            }
+            Some(_) => {}
         }
     }
     Ok(models)
@@ -471,8 +546,7 @@ pub(crate) fn lookup_many(invoke: &Invoke<'_>, source: &Source, expressions: &[O
     Ok(keys
         .into_iter()
         .map(|key| {
-            let note_ids: Vec<i64> =
-                key.as_ref().and_then(|key| matches.get(key)).map(|ids| ids.iter().copied().collect()).unwrap_or_default();
+            let note_ids: Vec<i64> = key.as_ref().and_then(|key| matches.get(key)).map_or_default(|ids| ids.iter().copied().collect());
             Found { mature: note_ids.iter().any(|id| mature.contains(id)), note_ids, word_key: key }
         })
         .collect())
@@ -495,6 +569,11 @@ pub(crate) fn inspect(invoke: &Invoke<'_>, source: &Source, expression: Option<&
     let infos = infos.as_array().ok_or_else(invalid)?;
     let mut by_id: HashMap<i64, &Value> = HashMap::new();
     for info in infos {
+        // notesInfo returns an empty object in place of a deleted note. Keep it
+        // absent from by_id so the stale-row repair below can run.
+        if info.as_object().is_some_and(Map::is_empty) {
+            continue;
+        }
         let id = info.get("noteId").and_then(positive_id).ok_or_else(invalid)?;
         if !ids.contains(&id) || by_id.contains_key(&id) || !info.get("modelName").is_some_and(Value::is_string) {
             return Err(invalid());

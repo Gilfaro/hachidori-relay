@@ -331,8 +331,7 @@ impl Session {
                 let capabilities: Vec<String> = frame
                     .capabilities
                     .and_then(json::elements)
-                    .map(|items| items.into_iter().filter_map(json::as_str).map(Cow::into_owned).collect())
-                    .unwrap_or_default();
+                    .map_or_default(|items| items.into_iter().filter_map(json::as_str).map(Cow::into_owned).collect());
                 let profiles = capabilities.iter().any(|capability| capability == PROFILES_CAPABILITY);
                 self.lock().capabilities = capabilities;
                 if let (Some(news), Some(snapshot)) = (&self.news, frame.snapshot) {
@@ -372,7 +371,7 @@ impl Session {
                 let _ = self.message(&serde_json::json!({ "kind": "pong" }));
             }
             Some("bye") => {
-                let reason = frame.reason.map(json::display).unwrap_or_default();
+                let reason = frame.reason.map_or_default(json::display);
                 let message = format!("The sharing Hachidori ended the session: {reason}");
                 self.lost(message.trim_end_matches([':', ' ']), true);
             }
@@ -401,7 +400,7 @@ impl Session {
             }
             RawValue::from_string(snapshot.to_string()).unwrap_or(hello)
         } else {
-            let error = reply.get("error").map(Value::to_string).unwrap_or_default();
+            let error = reply.get("error").map_or_default(Value::to_string);
             tracing::warn!(%error, "the browser host refused the relay's language opt-in");
             hello
         };

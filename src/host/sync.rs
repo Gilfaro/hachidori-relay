@@ -142,7 +142,9 @@ impl Sync {
                 return Err(io::Error::other(format!("dictionary {id} changed during its download")));
             }
         }
-        self.local.publish(Map::from_iter([(store::DICTIONARY_STATE.to_owned(), state.clone())]))?;
+        let mut state = state.clone();
+        super::remote::canonicalize_state_urls(&mut state);
+        self.local.publish(Map::from_iter([(store::DICTIONARY_STATE.to_owned(), state)]))?;
         let removed = self.store.prune_dictionaries(wanted.iter().map(|(_, path)| path.as_str()))?;
         tracing::info!(dictionaries = wanted.len(), removed, "dictionaries mirrored");
         Ok(())

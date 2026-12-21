@@ -3,6 +3,7 @@
 //! pitch graphs (`anki-pitch.js`) and the pitch and frequency helpers of
 //! `HDGlossary`. Only the values the selected templates use are built.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use serde_json::{Map, Value};
@@ -255,19 +256,93 @@ fn split_morae(reading: &str) -> Vec<String> {
     morae
 }
 
+/// One phrase of #810's accent-phrase notation: its levels, and whether it
+/// ends without a drop (a final "-"). Where its morae start is the popup's alone.
+struct Phrase {
+    levels: String,
+    heiban: bool,
+}
+
+/// `accentPhrases`: #810's accent-phrase notation, each phrase's H/L levels,
+/// "." between phrases and a final "-" on a phrase that does not drop after its
+/// last mora: 月雪花 LH.LH.LH, いの一番 HL.LHLL, 千載一遇 LHHH-.LHHH-. A pattern
+/// with neither mark is the plain form. `None` for a pattern not in this notation.
+fn accent_phrases(pattern: &str) -> Option<Vec<Phrase>> {
+    // ^[HL]+-?(?:\.[HL]+-?)*$
+    let notation = pattern.split('.').all(|phrase| {
+        let levels = phrase.strip_suffix('-').unwrap_or(phrase);
+        !levels.is_empty() && levels.bytes().all(|byte| byte == b'H' || byte == b'L')
+    });
+    if !pattern.contains(['.', '-']) || !notation {
+        return None;
+    }
+    Some(pattern.split('.').map(|phrase| Phrase { levels: phrase.replacen('-', "", 1), heiban: phrase.ends_with('-') }).collect())
+}
+
+/// `pitchAccentLevels`: a pattern as one level per mora and then the particle's:
+/// an accent-phrase pattern's particle is high after a final "-" and low otherwise.
+fn pitch_levels(pattern: &str) -> Cow<'_, str> {
+    let Some(phrases) = accent_phrases(pattern) else { return Cow::Borrowed(pattern) };
+    let mut levels: String = phrases.iter().map(|phrase| phrase.levels.as_str()).collect();
+    levels.push(if phrases.last().is_some_and(|phrase| phrase.heiban) { 'H' } else { 'L' });
+    Cow::Owned(levels)
+}
+
+/// `getDownstepPositions`.
+fn downstep_positions(pattern: &str) -> Vec<String> {
+    let units: Vec<u16> = pattern.encode_utf16().collect();
+    let (high, low) = (u16::from(b'H'), u16::from(b'L'));
+    let mut downsteps: Vec<String> =
+        (1..units.len()).filter(|index| units[index - 1] == high && units[*index] == low).map(|index| index.to_string()).collect();
+    if downsteps.is_empty() {
+        downsteps.push(if units.first() == Some(&low) { "0" } else { "-1" }.to_owned());
+    }
+    downsteps
+}
+
 /// `pitchAccentPositions`: a pattern of levels, or the downstep position.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Positions<'a> {
     Pattern(&'a str),
-    Position(Option<&'a Value>),
+    Position(Option<Value>),
+}
+
+/// `pitchAccentParts`: a pitch's positions and, #810, the word's actual
+/// pronunciation, which a string position may end in as kana after a space:
+/// 症候群 しょうこうぐん "LHHLLL ショーコーグン", or with its downstep number
+/// "3 ショーコーグン". The pitch is written in those kana, and the position counts
+/// their morae.
+fn pitch_parts(pitch: &Value) -> (Positions<'_>, &str) {
+    let pattern = match pitch.get("pattern") {
+        Some(Value::String(pattern)) if !pattern.is_empty() => pattern.as_str(),
+        _ => return (Positions::Position(pitch.get("position").cloned()), ""),
+    };
+    // /^(\S+)\s+(\S.*)$/: `.` stops at a line terminator, so a pronunciation
+    // over more than one line is no pronunciation.
+    let split = pattern.find(js::is_space).and_then(|end| {
+        let (positions, rest) = pattern.split_at(end);
+        let pronunciation = rest.trim_start_matches(js::is_space);
+        let one_line = !pronunciation.contains(['\n', '\r', '\u{2028}', '\u{2029}']);
+        (!positions.is_empty() && !pronunciation.is_empty() && one_line).then_some((positions, pronunciation))
+    });
+    let Some((positions, pronunciation)) = split else { return (Positions::Pattern(pattern), "") };
+    let pronunciation = pronunciation.trim_end_matches(js::is_space);
+    if positions.bytes().all(|byte| byte.is_ascii_digit()) {
+        return (Positions::Position(Some(js::number(js::string_to_number(positions)))), pronunciation);
+    }
+    (Positions::Pattern(positions), pronunciation)
+}
+
+/// `pitchAccentKana`: the kana a pitch is written in, its own pronunciation,
+/// else the reading.
+fn pitch_kana<'a>(reading: &'a str, pitch: &'a Value) -> &'a str {
+    let (_, pronunciation) = pitch_parts(pitch);
+    if pronunciation.is_empty() { reading } else { pronunciation }
 }
 
 impl<'a> Positions<'a> {
     fn of(pitch: &'a Value) -> Self {
-        match pitch.get("pattern") {
-            Some(Value::String(pattern)) if !pattern.is_empty() => Self::Pattern(pattern),
-            _ => Self::Position(pitch.get("position")),
-        }
+        pitch_parts(pitch).0
     }
 
     /// `pattern[index]`, a UTF-16 unit.
@@ -277,15 +352,15 @@ impl<'a> Positions<'a> {
 
     /// `isMoraPitchHigh`.
     #[expect(clippy::cast_precision_loss, reason = "a mora index")]
-    fn high(self, index: usize) -> bool {
+    fn high(&self, index: usize) -> bool {
         match self {
-            Self::Pattern(pattern) => Self::level(pattern, index) == Some(u16::from(b'H')),
+            Self::Pattern(pattern) => Self::level(&pitch_levels(pattern), index) == Some(u16::from(b'H')),
             Self::Position(position) => {
-                let number = position.and_then(Value::as_f64);
+                let number = position.as_ref().and_then(Value::as_f64);
                 match number {
                     Some(0.0) => index > 0,
                     Some(1.0) => index < 1,
-                    _ => index > 0 && (index as f64) < js::to_number(position),
+                    _ => index > 0 && (index as f64) < js::to_number(position.as_ref()),
                 }
             }
         }
@@ -293,39 +368,50 @@ impl<'a> Positions<'a> {
 
     /// `isPitchForMorae`.
     #[expect(clippy::cast_precision_loss, reason = "a mora count")]
-    fn fits(self, count: usize) -> bool {
+    fn fits(&self, count: usize) -> bool {
         match self {
+            Self::Pattern(pattern) if accent_phrases(pattern).is_some() => pitch_levels(pattern).len() == count + 1,
             Self::Pattern(pattern) => {
                 pattern.bytes().all(|byte| byte == b'H' || byte == b'L') && (count..=count + 1).contains(&pattern.len())
             }
             Self::Position(position) => {
-                position.and_then(Value::as_f64).is_some_and(|value| value.fract() == 0.0 && value >= 0.0 && value <= count as f64)
+                position.as_ref().and_then(Value::as_f64).is_some_and(|value| value.fract() == 0.0 && value >= 0.0 && value <= count as f64)
             }
         }
     }
 
-    /// `pitchAccentDownstep`.
-    fn downstep(self) -> String {
+    /// `pitchAccentDownstep`: the downstep mora, or each one for a pattern, or
+    /// each accent phrase's, counted within the phrase, joined by "-".
+    fn downstep(&self) -> String {
         match self {
-            Self::Pattern(pattern) => {
-                let bytes: Vec<u16> = pattern.encode_utf16().collect();
-                let (high, low) = (u16::from(b'H'), u16::from(b'L'));
-                let mut downsteps: Vec<String> = (1..bytes.len())
-                    .filter(|index| bytes[index - 1] == high && bytes[*index] == low)
-                    .map(|index| index.to_string())
-                    .collect();
-                if downsteps.is_empty() {
-                    downsteps.push(if bytes.first() == Some(&low) { "0" } else { "-1" }.to_owned());
-                }
-                downsteps.join(",")
-            }
-            Self::Position(position) => js::to_string(position),
+            Self::Pattern(pattern) => accent_phrases(pattern).map_or_else(
+                || downstep_positions(pattern).join(","),
+                |phrases| {
+                    phrases
+                        .iter()
+                        .map(|phrase| {
+                            let levels = format!("{}{}", phrase.levels, if phrase.heiban { 'H' } else { 'L' });
+                            downstep_positions(&levels).swap_remove(0)
+                        })
+                        .collect::<Vec<_>>()
+                        .join("-")
+                },
+            ),
+            Self::Position(position) => js::to_string(position.as_ref()),
+        }
+    }
+
+    /// The positions as a template literal writes them.
+    fn shown(&self) -> String {
+        match self {
+            Self::Pattern(pattern) => (*pattern).to_owned(),
+            Self::Position(position) => js::to_string(position.as_ref()),
         }
     }
 }
 
 /// `buildPitchAccentMorae`: each mora and whether it is high.
-fn build_morae(reading: &str, positions: Positions<'_>) -> Option<Vec<(String, bool)>> {
+fn build_morae(reading: &str, positions: &Positions<'_>) -> Option<Vec<(String, bool)>> {
     let morae = split_morae(reading);
     if morae.is_empty() || !positions.fits(morae.len()) {
         return None;
@@ -364,7 +450,7 @@ fn pitch_category(reading: &str, pitch: &Value, classes: &[String], expression: 
     if position.is_nan() || position < 0.0 {
         return None;
     }
-    if let Positions::Pattern(pattern) = positions {
+    if let Positions::Pattern(pattern) = &positions {
         let units: Vec<u16> = pattern.encode_utf16().collect();
         #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a positive mora index")]
         let from = (position as usize).min(units.len());
@@ -380,7 +466,7 @@ fn pitch_category(reading: &str, pitch: &Value, classes: &[String], expression: 
         return Some("atamadaka");
     }
     #[expect(clippy::cast_precision_loss, reason = "a mora count")]
-    let count = split_morae(reading).len() as f64;
+    let count = split_morae(pitch_kana(reading, pitch)).len() as f64;
     Some(if position >= count { "odaka" } else { "nakadaka" })
 }
 
@@ -472,12 +558,13 @@ fn graph_line(from: (f64, f64), to: (f64, f64), radius: f64) -> String {
 /// `pitchGraph`.
 #[expect(clippy::cast_precision_loss, reason = "mora indexes")]
 fn pitch_graph(reading: &str, pitch: &Value, kana: bool) -> String {
+    // The kana are the pitch's own pronunciation when it gives one (#810).
     let positions = Positions::of(pitch);
-    let Some(morae) = build_morae(reading, positions) else { return String::new() };
+    let Some(morae) = build_morae(pitch_kana(reading, pitch), &positions) else { return String::new() };
     let mut levels: Vec<bool> = morae.iter().map(|(_, high)| *high).collect();
-    levels.push(match positions {
+    levels.push(match &positions {
         Positions::Pattern(pattern) if kana => {
-            let units: Vec<u16> = pattern.encode_utf16().collect();
+            let units: Vec<u16> = pitch_levels(pattern).encode_utf16().collect();
             units.get(morae.len()).or(units.last()) == Some(&u16::from(b'H'))
         }
         _ => positions.high(morae.len()),
@@ -487,8 +574,7 @@ fn pitch_graph(reading: &str, pitch: &Value, kana: bool) -> String {
     let points: Vec<(f64, f64)> =
         levels.iter().enumerate().map(|(index, high)| (step * (index as f64 + 0.5), if *high { high_y } else { low_y })).collect();
     let width = step * points.len() as f64;
-    let shown = if js::truthy(pitch.get("pattern")) { js::to_string(pitch.get("pattern")) } else { js::to_string(pitch.get("position")) };
-    let label = escape_html(&format!("{reading}: pitch accent {shown}"));
+    let label = escape_html(&format!("{reading}: pitch accent {}", positions.shown()));
     let mut svg = vec![format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" class=\"pronunciation-graph\" viewBox=\"0 0 {} {}\" role=\"img\" aria-label=\"{label}\" \
          focusable=\"false\" style=\"display: inline-block; vertical-align: middle; width: {}em; height: {}em; max-width: 100%;\"><title>{label}</title>",
@@ -1076,6 +1162,42 @@ mod tests {
         assert!(value("E").contains("brief: true") && value("E").contains("Jitendex.org [2024]"));
         assert_eq!(value("F"), "<a href=\"https://a.b/?x&amp;y\">https://a.b/?x&amp;y</a>");
         assert_eq!(value("G"), "undefined");
+    }
+
+    /// Upstream's test/anki-pitch.test.mjs and glossary.js examples for #810.
+    #[test]
+    fn reads_accent_phrases_and_a_pitch_pronunciation() {
+        let downstep = |pattern: &str| Positions::of(&json!({ "pattern": pattern, "position": 0 })).downstep();
+        assert_eq!(downstep("LH.LH.LH"), "2-2-2");
+        assert_eq!(downstep("HL.LHLL"), "1-2");
+        assert_eq!(downstep("LHHH-.LHHH-"), "0-0");
+        assert_eq!(downstep("LHHLLL ショーコーグン"), "3");
+        assert_eq!(downstep("3 ショーコーグン"), "3");
+        assert_eq!(pitch_levels("LH.LH.LH"), "LHLHLHL");
+        assert_eq!(pitch_levels("LHHH-.LHHH-"), "LHHHLHHHH");
+        assert!(accent_phrases("LHHL").is_none() && accent_phrases("LH..LH").is_none() && accent_phrases("L-H").is_none());
+        assert!(Positions::of(&json!({ "pattern": "LH.LH.LH" })).fits(6));
+        assert!(!Positions::of(&json!({ "pattern": "LH.LH.LH" })).fits(7));
+        // An accent-phrase pattern has no single first downstep, so no category.
+        assert_eq!(pitch_category("つきゆきはな", &json!({ "pattern": "LH.LH.LH" }), &[], "月雪花"), None);
+        assert_eq!(pitch_category("しょうこうぐん", &json!({ "pattern": "3 ショーコーグン" }), &[], "症候群"), Some("nakadaka"));
+
+        let dots = |graph: &str| -> Vec<String> {
+            graph
+                .split("class=\"pronunciation-graph-dot\"")
+                .skip(1)
+                .map(|dot| dot.split("cy=\"").nth(1).and_then(|rest| rest.split('"').next()).unwrap_or_default().to_owned())
+                .collect()
+        };
+        for (pattern, shown) in [("LHHLLL ショーコーグン", "LHHLLL"), ("3 ショーコーグン", "3")] {
+            let pitch = json!({ "position": 0, "pattern": pattern });
+            let graph = pitch_graph("しょうこうぐん", &pitch, false);
+            assert_eq!(dots(&graph), ["75", "25", "25", "75", "75", "75"]);
+            assert!(graph.contains(&format!("aria-label=\"しょうこうぐん: pitch accent {shown}\"")));
+            let kana = pitch_graph("しょうこうぐん", &pitch, true);
+            let text: String = kana.split("</text>").filter_map(|part| part.rsplit('>').next()).collect();
+            assert_eq!(text, "ショーコーグン");
+        }
     }
 
     #[test]

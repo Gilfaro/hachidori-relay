@@ -33,7 +33,7 @@ const some = (list, p) => list.filter(() => chance(p));
 
 const JUNK = [null, true, false, 0, -1, 1.5, 16, "", "x", "16", [], [3], {}, { a: 1 }];
 const junk = () => clone(pick(JUNK));
-const PROFILE_IDS = ["ja", "en", "ar", "zh", "zz", "x", "", "EN"];
+const PROFILE_IDS = ["ja", "en", "ar", "zh", "zz", "x", "", "EN", "p-1", "p-2"];
 const LANGUAGES = ["ja", "en", "ar", "zh", "ko", "zz", "x1", "", 5];
 const DEFAULTS = options.DEFAULT_OPTIONS;
 const GLOBAL = options.GLOBAL_OPTION_KEYS;
@@ -61,7 +61,7 @@ function optionValue(key) {
   const value = DEFAULTS[key];
   if (typeof value === "boolean") return !value;
   if (typeof value === "number") return pick([value, value + 1, 0, 3]);
-  if (key === "experimental") return { multipleLanguages: chance(0.6), crunchyrollMining: chance(0.5) };
+  if (key === "experimental") return { multipleLanguages: chance(0.6), crunchyrollMining: chance(0.5), profiles: chance(0.5) };
   return clone(value);
 }
 
@@ -73,6 +73,8 @@ function profile() {
   if (chance(0.08)) return junk();
   const language = pick(LANGUAGES);
   const result = { id: chance(0.85) ? (typeof language === "string" && chance(0.8) ? language : pick(PROFILE_IDS)) : junk(), language };
+  // Named copies (docs/profiles.md 2-4).
+  if (chance(0.3)) result.name = pick(["Video", " Books ", "", "  ", 5, null]);
   if (chance(0.9)) result.settings = chance(0.1) ? junk() : { ...sparse([...PROFILE, "anki", "definitionBlurEnabled", ...GLOBAL.slice(0, 3)], 0.08) };
   if (chance(0.6)) result.packSettings = chance(0.15) ? junk() : { archaicForms: pick([true, false, "yes"]), vowelMarks: pick(["hide", "show", 3]) };
   return result;
@@ -80,12 +82,26 @@ function profile() {
 
 function optionsRecord() {
   if (chance(0.04)) return junk();
-  const record = { ...(chance(0.8) ? { revision: pick([0, 3, 57, -1, 1.5, "7"]) } : {}), ...sparse([...GLOBAL, "modifier", "hoverDelayMs", "customPopupJavascript"], 0.1) };
+  const record = { ...(chance(0.8) ? { revision: pick([0, 3, 57, -1, 1.5, "7"]) } : {}), ...sparse([...GLOBAL, ...options.PROFILE_READER_KEYS, "modifier", "hoverDelayMs", "customPopupJavascript"], 0.1) };
   if (chance(0.3)) return { ...record, ...sparse([...PROFILE, "anki"], 0.1) };
   if (chance(0.5)) record.anki = clone(pick(ANKI));
   record.profiles = chance(0.05) ? [] : Array.from({ length: 1 + Math.floor(random() * 3) }, profile);
   if (chance(0.2)) record.profiles.push(clone(record.profiles[0]));
   return record;
+}
+
+// Language rules (docs/languages.md 4.4), valid and not.
+function condition() {
+  return clone(pick([{ type: "domain", value: "youtube.com, netflix.com" }, { type: "domain", value: 5 }, { type: "url", value: "" },
+    { type: "url", value: "/watch" }, { type: "modifier", key: "Alt" }, { type: "modifier", key: "alt" },
+    { type: "popupLevel", comparison: "atLeast", level: 1 }, { type: "popupLevel", comparison: "equal", level: -1 },
+    { type: "popupLevel", comparison: "more", level: 1 }, { type: "popupLevel", comparison: "atMost", level: 1.5 },
+    { type: "other" }, null, "x", { type: "url", value: "a", extra: 1 }]));
+}
+function rules() {
+  if (chance(0.1)) return junk();
+  return Array.from({ length: Math.floor(random() * 3) }, () => (chance(0.1) ? junk()
+    : { profileId: pick(PROFILE_IDS), conditions: chance(0.1) ? junk() : Array.from({ length: Math.floor(random() * 3) }, condition) }));
 }
 
 function patch() {
@@ -168,9 +184,13 @@ for (let i = 0; i < 250; i++) {
   record("optionsWithProfiles", [stored], () => state.optionsWithProfiles(stored));
   record("optionsWithoutProfiles", [stored], () => state.optionsWithoutProfiles(stored));
   record("applyToEveryProfile", [stored, flat], () => state.applyToEveryProfile(stored, flat));
-  const selection = chance(0.2) ? junk() : { revision: pick([1, -1]), activeProfileId: pick(PROFILE_IDS), autoSwitch: pick([true, "yes"]) };
+  const selection = chance(0.2) ? junk() : { revision: pick([1, -1]), activeProfileId: pick(PROFILE_IDS), autoSwitch: pick([true, "yes"]),
+    ...(chance(0.5) ? { rules: rules() } : {}) };
   record("activeProfileId", [stored, selection], () => options.activeProfileId(stored, selection));
   record("normaliseLanguageSelection", [selection], () => options.normaliseLanguageSelection(selection));
+  record("japaneseProfileId", [stored], () => options.japaneseProfileId(stored));
+  const name = pick(["Video", " Books ", "", " ", 5, undefined]);
+  record("applyProfileNamePatch", [stored, name, id], () => options.applyProfileNamePatch(stored, name, id));
   const settings = options.profiles(stored)[0]?.settings;
   const language = pick(["ja", "en", "zh", "zz"]);
   let counter = 0;
@@ -193,7 +213,12 @@ for (let i = 0; i < 400; i++) {
   const packages = [...some(stored.dictionaries.filter((r) => r && typeof r === "object"), 0.8).map((r) => ({ ...r, enabled: chance(0.7) })),
     ...some(["p5", PERSONAL("en"), PERSONAL("zh")], 0.3).map((pid) => row(pid))].filter((r) => r && typeof r === "object");
   const joins = some(PACKAGE_IDS, 0.2);
-  record("mergeEngineDictionaries", [stored, packages, id, joins], () => state.mergeEngineDictionaries(stored, packages, { profileId: id, joins }));
+  // Each profile's language (docs/profiles.md 5.1): copies under ids that name no language.
+  const languages = chance(0.5) ? {} : Object.fromEntries(Object.keys(stored.profiles).map((key) => [key, key])
+    .concat(chance(0.5) ? [["p-1", "en"]] : []).concat(chance(0.3) ? [["en", 5]] : []));
+  if (chance(0.4) && stored.profiles.ja) stored.profiles["p-1"] = clone(stored.profiles.ja);
+  record("mergeEngineDictionaries", [stored, packages, id, joins, languages],
+    () => state.mergeEngineDictionaries(stored, packages, { profileId: id, joins, languages }));
 }
 
 for (let i = 0; i < 300; i++) {

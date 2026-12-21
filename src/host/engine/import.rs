@@ -19,6 +19,7 @@ use super::mutations::{
 use super::{Engine, object, package, text};
 use crate::host::js::{self, strict_eq};
 use crate::host::profile::JAPANESE;
+use crate::host::remote;
 use crate::host::settings::custom;
 use crate::host::settings::worker::Storage;
 use crate::host::store;
@@ -101,10 +102,15 @@ fn import_target(dictionary: &Value) -> Value {
 /// by update source) is replaced, or kept beside the new copy.
 fn upload_decision(identity: &Value, dictionaries: &[Value], replace: bool) -> Value {
     let by_title = dictionaries.iter().find(|dictionary| strict_eq(dictionary.get("title"), identity.get("title")));
-    let index_url = identity.get("indexUrl").filter(|url| !url.is_null());
+    let index_url = remote::canonical_url(identity.get("indexUrl"));
     let matched = by_title.map(|dictionary| (dictionary, "title")).or_else(|| {
-        let url = index_url?;
-        dictionaries.iter().find(|dictionary| exact(dictionary.get("indexUrl")) == *url).map(|dictionary| (dictionary, "source"))
+        if index_url.is_null() {
+            return None;
+        }
+        dictionaries
+            .iter()
+            .find(|dictionary| remote::canonical_url(dictionary.get("indexUrl")) == index_url)
+            .map(|dictionary| (dictionary, "source"))
     });
     match matched {
         None => json!({ "action": "install", "identity": identity, "matchKind": null, "target": null }),
@@ -145,11 +151,11 @@ fn same_identity(left: &Value, right: &Value) -> bool {
 /// `storedImportIdentityIndex`.
 fn stored_identity_index(stored: &[Value], identity: &Value) -> Option<usize> {
     let by_title = stored.iter().position(|dictionary| strict_eq(dictionary.get("title"), identity.get("title")));
-    let url = identity.get("indexUrl").filter(|url| !url.is_null());
-    match (by_title, url) {
-        (Some(index), _) => Some(index),
-        (None, None) => None,
-        (None, Some(url)) => stored.iter().position(|dictionary| exact(dictionary.get("indexUrl")) == *url),
+    let url = remote::canonical_url(identity.get("indexUrl"));
+    match by_title {
+        Some(index) => Some(index),
+        None if url.is_null() => None,
+        None => stored.iter().position(|dictionary| remote::canonical_url(dictionary.get("indexUrl")) == url),
     }
 }
 
@@ -166,7 +172,7 @@ fn target_index(stored: &[Value], decision: &Value) -> Result<usize> {
             return Err("the chosen dictionary no longer matches the imported title".to_owned());
         }
     } else if identity["indexUrl"].is_null()
-        || exact(existing.get("indexUrl")) != identity["indexUrl"]
+        || remote::canonical_url(existing.get("indexUrl")) != remote::canonical_url(identity.get("indexUrl"))
         || stored.iter().any(|dictionary| strict_eq(dictionary.get("title"), identity.get("title")))
     {
         return Err("the chosen dictionary no longer matches the imported source".to_owned());
@@ -220,8 +226,8 @@ fn with_replacement(stored: &[Value], generated: &Value, index: usize) -> Result
     // A local archive cannot acquire or redirect update ownership while replacing a
     // package: the target's source contract is kept verbatim.
     replacement.insert("isUpdatable".to_owned(), Value::Bool(current.get("isUpdatable") == Some(&Value::Bool(true))));
-    replacement.insert("indexUrl".to_owned(), optional_text(current.get("indexUrl")).cloned().unwrap_or(Value::Null));
-    replacement.insert("downloadUrl".to_owned(), optional_text(current.get("downloadUrl")).cloned().unwrap_or(Value::Null));
+    replacement.insert("indexUrl".to_owned(), remote::canonical_url(current.get("indexUrl")));
+    replacement.insert("downloadUrl".to_owned(), remote::canonical_url(current.get("downloadUrl")));
     replacement.insert("lastUpdateCheck".to_owned(), Value::Null);
     if current.get("sourceId").is_none() {
         replacement.remove("sourceId");
@@ -435,6 +441,10 @@ mod tests {
         assert_eq!(decision["target"]["id"], "b");
         let decision = upload_decision(&identity, &stored[..1], false);
         assert_eq!((decision["action"].as_str(), decision["matchKind"].as_str()), (Some("separate"), Some("source")));
+        let slashed = [entry("a", "Other", Some("https://x//index.json"))];
+        let decision_slashed = upload_decision(&identity, &slashed, true);
+        assert_eq!((decision_slashed["action"].as_str(), decision_slashed["matchKind"].as_str()), (Some("replace"), Some("source")));
+        assert_eq!(target_index(&slashed, &decision_slashed).ok(), Some(0));
         assert_eq!(upload_decision(&identity, &[], false)["action"], "install");
         assert_eq!(target_index(&stored[..1], &decision).ok(), Some(0));
         let mut moved = stored[..1].to_vec();

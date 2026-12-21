@@ -38,6 +38,7 @@ mod js;
 mod local;
 mod lookup;
 mod loopback;
+mod mcp;
 mod profile;
 mod registry;
 mod remote;

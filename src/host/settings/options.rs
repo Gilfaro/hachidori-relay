@@ -23,7 +23,8 @@ const STABLE_ID_MAX_LENGTH: usize = 256;
 pub(crate) const ANKI_TEMPLATE_CONFIG_KEYS: [&str; 8] =
     ["deck", "model", "tags", "fields", "duplicateScope", "duplicateBehavior", "captureScreenshot", "fieldTemplates"];
 const DEFAULT_ANKI_URL: &str = "http://127.0.0.1:8765";
-const EXPERIMENTAL_FEATURES: [&str; 3] = ["netflixMining", "crunchyrollMining", "multipleLanguages"];
+pub(crate) const EXPERIMENTAL_FEATURES: [&str; 5] =
+    ["netflixMining", "crunchyrollMining", "avifScreenshots", "multipleLanguages", "profiles"];
 
 /// `KEYBIND_ACTIONS`: each action and the kind of argument it takes.
 const KEYBIND_ACTIONS: &[(&str, Option<&str>)] = &[
@@ -47,12 +48,43 @@ const KEYBIND_ACTIONS: &[(&str, Option<&str>)] = &[
     ("toggleWordHighlights", None),
     ("markWordKnown", None),
     ("ignoreWord", None),
+    ("switchLanguage", None),
     ("searchPreviousLine", None),
     ("searchNextLine", None),
     ("searchPreviousWord", None),
     ("searchNextWord", None),
     ("searchRowUp", None),
     ("searchRowDown", None),
+];
+/// The `KEYBIND_ACTIONS` without the popup in their scopes, which `BUTTON_ACTIONS` leaves out.
+const NON_POPUP_ACTIONS: [&str; 11] = [
+    "",
+    "scanSelectedText",
+    "scanTextAtSelection",
+    "toggleWordHighlights",
+    "switchLanguage",
+    "searchPreviousLine",
+    "searchNextLine",
+    "searchPreviousWord",
+    "searchNextWord",
+    "searchRowUp",
+    "searchRowDown",
+];
+/// `BUTTON_ICONS`: the icons a custom button may show instead of its name.
+const BUTTON_ICONS: [&str; 13] = [
+    "book-search",
+    "search",
+    "open",
+    "add",
+    "document-add",
+    "speaker-2",
+    "checkmark",
+    "prohibited",
+    "star",
+    "edit",
+    "arrow-sync",
+    "key",
+    "settings",
 ];
 const KEYBIND_SCOPES: [&str; 3] = ["popup", "search", "web"];
 const KEYBIND_MODIFIERS: [&str; 4] = ["meta", "ctrl", "alt", "shift"];
@@ -296,7 +328,7 @@ pub(crate) fn defaults() -> &'static Map<String, Value> {
         options.extend(object(json!({
             "wordHighlightEnabled": false, "wordHighlightUnknown": true,
             "wordHighlightLearning": true, "wordHighlightKnown": false, "wordHighlightIgnored": false,
-            "wordHighlightStyle": "underline", "showCompactDefinitionSummary": false, "compactDefinitionSummaryCount": 3,
+            "wordHighlightStyle": "underline", "wordHighlightNoteTypes": [], "showCompactDefinitionSummary": false, "compactDefinitionSummaryCount": 3,
             "compactDefinitionSummaryDictionary": "", "popupImageSource": null, "imageHoverPreview": "large",
             "averageFrequency": false, "showFrequencyTagsWithAverage": false, "showFrequencyDictionaryNames": false,
 
@@ -305,13 +337,15 @@ pub(crate) fn defaults() -> &'static Map<String, Value> {
             "compactFrequencyNumbers": false, "showPitchAccentFurigana": true, "pitchAccentFuriganaDictionary": "",
             "pitchAccentFuriganaStyle": "contour", "showPitchAccentBadge": true, "showPitchAccentDictionaryNames": true,
             "showPitchAccentText": true, "showPitchAccentPosition": true, "showPitchAccentGraph": false,
-            "showPitchAccentColors": false, "hidePopupGrammarTags": true, "kanjiClickDictionary": "",
+            // The pitch list writes an い after an え-row mora as ー (せんせー), #810.
+            "pitchAccentLongEi": false, "showPitchAccentColors": false, "hidePopupGrammarTags": true, "kanjiClickDictionary": "",
             "frequencyDictionary": "", "frequencyOrder": "auto", "automaticBackupDays": 2, "useLessRamByDefault": false,
 
         })));
         options.extend(object(json!({
             "lowMemoryMode": false, "dictionaryEntryStorage": "auto", "dictionaryIndexStorage": "auto",
-            "showToolbarSearchButton": true, "searchClickLookup": false, "searchWindowWidthPx": 600,
+            "showToolbarSearchButton": true, "searchClickLookup": false, "searchRomajiConversion": true,
+            "searchWindowWidthPx": 600,
             "searchWindowHeightPx": 640, "searchHistoryEnabled": false, "searchHistoryLimit": 10000, "keybinds": keybinds,
         })));
         options
@@ -461,6 +495,57 @@ fn legacy_custom_buttons(links: &Value) -> Value {
     )
 }
 
+/// A marker's name as a substitution names it: what is between its braces.
+fn valid_marker_name(value: &str) -> bool {
+    !js::trim(value).is_empty() && js::length(value) <= STABLE_ID_MAX_LENGTH && !value.contains(['{', '}']) && !js::has_control(value)
+}
+
+/// `normaliseButtonMarkers`: an Anki button's marker substitutions, `{ [Template
+/// marker]: marker it renders as }`, lower-cased; `None` when there are none.
+fn normalise_button_markers(value: Option<&Value>) -> Option<Value> {
+    let entries: Map<String, Value> = value
+        .and_then(Value::as_object)?
+        .iter()
+        .filter_map(|(from, to)| {
+            let to = to.as_str().filter(|to| valid_marker_name(from) && valid_marker_name(to))?;
+            let (from, to) = (js::trim(from).to_lowercase(), js::trim(to).to_lowercase());
+            (from != to).then(|| (from, Value::from(to)))
+        })
+        .collect();
+    (!entries.is_empty()).then_some(Value::Object(entries))
+}
+
+/// `normaliseCustomButton`: a button of one of `CUSTOM_BUTTON_TYPES`.
+fn normalise_custom_button(button: &Value, id: &str, label: &str) -> Option<Value> {
+    let kind = text(field(button, "type"))?;
+    let mut normalized = match kind {
+        "link" => {
+            let url = text(field(button, "url")).filter(|url| !js::trim(url).is_empty())?;
+            object(json!({ "id": id, "type": "link", "label": label, "url": url }))
+        }
+        "anki" => {
+            let template = valid_identifier(field(button, "templateId"))?;
+            let mut normalized = object(json!({ "id": id, "type": "anki", "label": label, "templateId": template }));
+            if let Some(markers) = normalise_button_markers(field(button, "markers")) {
+                normalized.insert("markers".to_owned(), markers);
+            }
+            normalized
+        }
+        "action" => {
+            let action = text(field(button, "action"))
+                .filter(|action| KEYBIND_ACTIONS.iter().any(|(id, _)| id == action) && !NON_POPUP_ACTIONS.contains(action))?;
+            let argument = keybind_argument(action, field(button, "argument"));
+            object(json!({ "id": id, "type": "action", "label": label, "action": action, "argument": argument }))
+        }
+        "script" => object(json!({ "id": id, "type": "script", "label": label })),
+        _ => return None,
+    };
+    if let Some(icon) = text(field(button, "icon")).filter(|icon| BUTTON_ICONS.contains(icon)) {
+        normalized.insert("icon".to_owned(), Value::from(icon));
+    }
+    Some(Value::Object(normalized))
+}
+
 pub(crate) fn normalise_custom_buttons(value: &Value) -> Value {
     let Some(items) = value.as_array() else { return json!([]) };
     let mut ids = HashSet::new();
@@ -471,16 +556,27 @@ pub(crate) fn normalise_custom_buttons(value: &Value) -> Value {
             continue;
         }
         let Some(label) = label_ok(field(button, "label")) else { continue };
-        let kind = text(field(button, "type"));
-        let normalized = match (kind, text(field(button, "url")), valid_identifier(field(button, "templateId"))) {
-            (Some("link"), Some(url), _) if !js::trim(url).is_empty() => json!({ "id": id, "type": "link", "label": label, "url": url }),
-            (Some("anki"), _, Some(template)) => json!({ "id": id, "type": "anki", "label": label, "templateId": template }),
-            _ => continue,
-        };
+        let Some(normalized) = normalise_custom_button(button, id, label) else { continue };
         ids.insert(id.to_owned());
         buttons.push(normalized);
     }
     Value::Array(buttons)
+}
+
+/// `normaliseWordHighlightNoteTypes`: each note type once with each field, both named.
+fn normalise_word_highlight_note_types(value: &Value) -> Value {
+    let Some(items) = value.as_array() else { return json!([]) };
+    let mut seen = HashSet::new();
+    Value::Array(
+        items
+            .iter()
+            .filter_map(|entry| {
+                let note_type = text(field(entry, "noteType")).filter(|name| !name.is_empty())?;
+                let name = text(field(entry, "field")).filter(|name| !name.is_empty())?;
+                seen.insert((note_type.to_owned(), name.to_owned())).then(|| json!({ "noteType": note_type, "field": name }))
+            })
+            .collect(),
+    )
 }
 
 /// `normaliseScriptStoreSource`: an installed Script Store package's slug and version.
@@ -646,7 +742,13 @@ fn normalise_anki_template(value: &Value, index: usize) -> Map<String, Value> {
     };
     let id = valid_identifier(get("id")).map_or(fallback_id, str::to_owned);
     let name = label_ok(get("name")).map_or(fallback_name, str::to_owned);
-    with_identity(json!(id), json!(name), normalise_anki_template_config(source.map(|_| value)))
+    let mut config = normalise_anki_template_config(source.map(|_| value));
+    // The kanji view's built-in Anki button mines with the first Template
+    // marked `kanji` (#790); without one it uses the first Template.
+    if get("kanji") == Some(&Value::Bool(true)) {
+        config.insert("kanji".to_owned(), Value::Bool(true));
+    }
+    with_identity(json!(id), json!(name), config)
 }
 
 fn same_template_config(left: &Map<String, Value>, right: &Map<String, Value>) -> bool {
@@ -676,7 +778,7 @@ pub(crate) fn normalise_anki(value: Option<&Value>) -> Value {
         let projected = normalise_anki_template_config(config_source);
         let carries = ANKI_TEMPLATE_CONFIG_KEYS.iter().all(|key| source.is_some_and(|source| source.contains_key(*key)));
         if carries && !same_template_config(&projected, &templates[0]) {
-            templates[0] = with_identity(templates[0]["id"].clone(), templates[0]["name"].clone(), projected);
+            templates[0].extend(projected);
         }
         templates
     } else {
@@ -697,9 +799,10 @@ pub(crate) fn normalise_anki(value: Option<&Value>) -> Value {
 
 fn valid_anki_template(value: &Value, normalized: &Map<String, Value>) -> bool {
     let Some(fields) = value.as_object() else { return false };
-    if fields.keys().any(|key| key != "id" && key != "name" && !ANKI_TEMPLATE_CONFIG_KEYS.contains(&key.as_str()))
+    if fields.keys().any(|key| key != "id" && key != "name" && key != "kanji" && !ANKI_TEMPLATE_CONFIG_KEYS.contains(&key.as_str()))
         || !strict_eq(fields.get("id"), normalized.get("id"))
         || !strict_eq(fields.get("name"), normalized.get("name"))
+        || !strict_eq(fields.get("kanji"), normalized.get("kanji"))
     {
         return false;
     }
@@ -818,6 +921,7 @@ fn normalise_field(key: &str, value: &Value) -> Value {
         "audioSources" => normalise_audio_sources(value),
         "customLinks" => Value::Array(normalise_custom_links(value)),
         "customButtons" => normalise_custom_buttons(value),
+        "wordHighlightNoteTypes" => normalise_word_highlight_note_types(value),
         "userScripts" => normalise_user_scripts(value),
         "keybinds" => normalise_keybinds(value),
         "anki" => normalise_anki(Some(value)),
@@ -851,11 +955,20 @@ fn valid_option_field(key: &str, raw: &Value, normalized: &Value) -> bool {
                         && script.iter().all(|(field, value)| raw.get(field).is_some_and(|raw| js::same_json(raw, value)))
                 })
         }
-        "audioSources" | "customLinks" | "customButtons" => {
+        "audioSources" | "customLinks" | "customButtons" | "wordHighlightNoteTypes" => {
             let (Some(raw), Some(normalized)) = (raw.as_array(), normalized.as_array()) else { return false };
+            // An Anki button's marker substitutions are the one field that is an object.
             raw.len() == normalized.len()
                 && normalized.iter().zip(raw).all(|(source, raw)| {
-                    source.as_object().is_some_and(|source| source.iter().all(|(field, value)| strict_eq(raw.get(field), Some(value))))
+                    source.as_object().is_some_and(|source| {
+                        source.iter().all(|(field, value)| {
+                            if field == "markers" {
+                                raw.get(field).is_some_and(|raw| js::same_json(raw, value))
+                            } else {
+                                strict_eq(raw.get(field), Some(value))
+                            }
+                        })
+                    })
                 })
         }
         _ => type_of(Some(raw)) == type_of(defaults().get(key)) && strict_eq(Some(raw), Some(normalized)),

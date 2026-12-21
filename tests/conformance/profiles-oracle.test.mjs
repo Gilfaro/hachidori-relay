@@ -237,6 +237,34 @@ test("the relay keeps language profiles as the extension does", { skip, timeout:
   reply = await step("add English back", { type: "hd_profile_add", language: "en", copyFrom: "ja" });
   assert.equal(reply.ok, true, reply.error);
   assert.ok(await found("English back", "cat", "en") > 0);
+
+  // Copies (docs/profiles.md 5): a second English profile keeps English's list
+  // and reads English's personal dictionary; the original Japanese profile and
+  // a language another profile still reads in stay until their copies go.
+  reply = await step("copy English", { type: "hd_profile_add", language: "en", profileId: "en-video", name: " Video ",
+    copyFrom: "en" });
+  assert.equal(reply.ok, true, reply.error);
+  for (const message of [{ language: "en", profileId: "en-video", copyFrom: "en" }, { language: "en", profileId: "fr", copyFrom: "en" },
+    { language: "ja", profileId: "x-1", copyFrom: "en" }, { language: "en", profileId: "x-2", copyFrom: "zz" },
+    { language: "en", profileId: "" }, { language: "en", profileId: 5 }]) {
+    reply = await step(`copy ${JSON.stringify(message)}`, { type: "hd_profile_add", ...message });
+    assert.equal(reply.ok, false);
+  }
+  assert.ok(await found("English copy", "cat", "en-video") > 0);
+  reply = await step("copy Japanese", { type: "hd_profile_add", language: "ja", profileId: "ja-2" });
+  assert.equal(reply.ok, true, reply.error);
+  assert.ok(await found("Japanese copy", "猫", "ja-2") > 0);
+  reply = await step("remove the original Japanese", { type: "hd_profile_remove", profileId: "ja", language: "ja" });
+  assert.match(reply.error, /^Remove the other Japanese profiles first/u);
+  reply = await step("erase English beside its copy", (stored) => ({ type: "hd_profile_remove", profileId: "en", erase: true,
+    baseDocumentRevision: englishRevision(stored) }));
+  assert.match(reply.error, /^Another profile still uses this language/u);
+  for (const [id, language] of [["ja-2", "ja"], ["en-video", "en"]]) {
+    reply = await step(`remove ${id}`, { type: "hd_profile_remove", profileId: id, language });
+    assert.equal(reply.ok, true, reply.error);
+  }
+  assert.ok(await found("copies removed", "cat", "en") > 0);
+
   for (const message of [{ profileId: "" }, { language: "en" }, { profileId: "en", erase: true }]) {
     reply = await step(`remove ${JSON.stringify(message)}`, { type: "hd_profile_remove", ...message });
     assert.equal(reply.ok, false);

@@ -216,11 +216,24 @@ impl State {
     }
 }
 
-/// `wordStatusSource`: highlighting's source, the config across All of Anki.
+/// `wordStatusSource`: highlighting's source, the config across All of Anki,
+/// plus the note types Word highlighting names (`wordStatusNoteTypes`, #700),
+/// which mining's duplicate checks never read.
 fn word_status_source(config: &Map<String, Value>) -> Option<Source> {
     let mut config = config.clone();
     config.insert("duplicateScope".to_owned(), Value::from("all"));
-    index::source(&config)
+    let note_types = config.get("wordStatusNoteTypes").and_then(Value::as_array).cloned().unwrap_or_default();
+    index::source_with(&config, &note_types)
+}
+
+/// `miningAndStatusSources`: mining's source and, when it differs, word
+/// status's (the first may be `None`).
+fn mining_and_status_sources(config: &Map<String, Value>) -> Vec<Option<Source>> {
+    let mining = index::source(config);
+    match word_status_source(config) {
+        Some(status) if mining.as_ref().is_none_or(|mining| mining.key != status.key) => vec![mining, Some(status)],
+        _ => vec![mining],
+    }
 }
 
 /// `profileSources`: each profile's id and its sources, keyed with its
@@ -240,12 +253,13 @@ fn profile_sources(options: Option<&Value>) -> Vec<(String, Vec<Source>)> {
         .map(|(id, language)| {
             let projected = profiles::project_options(options, &id, true);
             let anki = projected.get("anki").and_then(Value::as_object).cloned().unwrap_or_default();
-            let config = profile::language_config(anki, Some(&language));
-            let mut sources = vec![index::source(&config)];
-            let highlighting = js::truthy(projected.get("wordHighlightEnabled"));
-            if highlighting && config.get("duplicateScope").and_then(Value::as_str) != Some("all") {
-                sources.push(word_status_source(&config));
-            }
+            let mut config = profile::language_config(anki, Some(&language));
+            config.insert("wordStatusNoteTypes".to_owned(), projected.get("wordHighlightNoteTypes").cloned().unwrap_or(json!([])));
+            let sources = if js::truthy(projected.get("wordHighlightEnabled")) {
+                mining_and_status_sources(&config)
+            } else {
+                vec![index::source(&config)]
+            };
             (id, sources.into_iter().flatten().collect())
         })
         .collect()
@@ -279,7 +293,7 @@ pub(crate) fn configuration_change(previous: Option<&Value>, next: Option<&Value
     let (before, after) = (key_of(profile_sources(previous)), key_of(profile_sources(next)));
     // The last entry for an id, as `new Map(...)` keeps.
     let lookup = |list: &[(String, Vec<String>)], id: &str| -> Vec<String> {
-        list.iter().rev().find(|(profile, _)| profile == id).map(|(_, keys)| keys.clone()).unwrap_or_default()
+        list.iter().rev().find(|(profile, _)| profile == id).map_or_default(|(_, keys)| keys.clone())
     };
     if before.iter().chain(&after).all(|(id, _)| lookup(&before, id) == lookup(&after, id)) {
         return None;
@@ -331,11 +345,9 @@ struct Entry {
 }
 
 fn row_map(snapshot: Option<&Snapshot>) -> HashMap<String, Entry> {
-    snapshot
-        .map(|snapshot| {
-            snapshot.rows.iter().map(|(word, mature, ids)| (word.clone(), Entry { mature: *mature, note_ids: ids.clone() })).collect()
-        })
-        .unwrap_or_default()
+    snapshot.map_or_default(|snapshot| {
+        snapshot.rows.iter().map(|(word, mature, ids)| (word.clone(), Entry { mature: *mature, note_ids: ids.clone() })).collect()
+    })
 }
 
 fn rows_from_map(rows: HashMap<String, Entry>) -> Vec<Row> {
@@ -479,13 +491,11 @@ impl Index {
     /// `recordWrite`: the note just written, under its word's row, in the
     /// mining source and highlighting's All of Anki one, at one revision.
     pub(crate) fn record_write(&self, anki: &Anki, config: &Map<String, Value>, expression: Option<&Value>, note_id: i64, mature: bool) {
-        let (Some(source), Some(word_key)) = (index::source(config), index::word_key(expression)) else { return };
-        let mut sources = vec![source];
-        if config.get("duplicateScope").and_then(Value::as_str) != Some("all") {
-            sources.extend(word_status_source(config));
-        }
+        let sources = mining_and_status_sources(config);
+        let (Some(Some(_)), Some(word_key)) = (sources.first(), index::word_key(expression)) else { return };
+        let sources: Vec<Source> = sources.into_iter().flatten().collect();
         self.update_row(anki, &sources, &word_key, |previous| {
-            let mut note_ids = previous.map(|entry| entry.note_ids.clone()).unwrap_or_default();
+            let mut note_ids = previous.map_or_default(|entry| entry.note_ids.clone());
             note_ids.push(note_id);
             Some(Entry { mature: previous.map_or(mature, |entry| entry.mature), note_ids })
         });

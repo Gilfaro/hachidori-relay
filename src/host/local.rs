@@ -18,6 +18,7 @@ use serde_json::{Map, Value, json};
 
 use super::anki::{self, Anki};
 use super::engine::{self, Engine};
+use super::mcp;
 use super::profile;
 use super::remote::{self, Fetch};
 use super::settings::profile_worker;
@@ -301,10 +302,16 @@ impl Local {
     fn hello(&self, snapshot: Map<String, Value>, profiles: bool) -> Value {
         // The extension's host list, in its order (SHARING_HOST_CAPABILITIES): both
         // Anki capabilities, so a reader that predates Templates still mines with
-        // the first one (worker::compatible_options_message), then the API and
-        // chunked imports.
-        let mut capabilities =
-            vec![worker::LEGACY_LINKED_ANKI_CAPABILITY, worker::LINKED_ANKI_CAPABILITY, CAPABILITY_API, upload::CAPABILITY];
+        // the first one (worker::compatible_options_message), and More custom
+        // buttons, then the API, chunked imports and MCP configuration.
+        let mut capabilities = vec![
+            worker::LEGACY_LINKED_ANKI_CAPABILITY,
+            worker::LINKED_ANKI_CAPABILITY,
+            worker::LINKED_BUTTONS_CAPABILITY,
+            CAPABILITY_API,
+            upload::CAPABILITY,
+            mcp::CAPABILITY,
+        ];
         if profiles {
             capabilities.push(sharing_languages::CAPABILITY);
         }
@@ -366,27 +373,13 @@ impl Local {
                 });
             }
             Route::Worker => {
-                let capabilities = lock(&self.linked).clients.get(client).map(|entry| entry.capabilities.clone());
-                let storage = self.published();
-                let (lock, relay, client) = (self.storage.clone(), self.relay.clone(), client.to_owned());
-                tokio::task::spawn_blocking(move || {
-                    let response = {
-                        let _serialised = lock.lock().unwrap_or_else(PoisonError::into_inner);
-                        worker::handle(&storage, &message, &capabilities.unwrap_or_default())
-                    };
-                    reply(&relay, &client, response);
-                });
+                let capabilities = lock(&self.linked).clients.get(client).map_or_default(|entry| entry.capabilities.clone());
+                self.serialised(client, reply, move |storage| worker::handle(storage, &message, &capabilities));
             }
+            Route::Mcp => self.serialised(client, reply, move |storage| mcp::handle(storage, &message)),
             Route::Mutation => {
-                let storage = self.published();
-                let (lock, engine, relay, client) = (self.storage.clone(), self.engine.clone(), self.relay.clone(), client.to_owned());
-                tokio::task::spawn_blocking(move || {
-                    let response = {
-                        let _serialised = lock.lock().unwrap_or_else(PoisonError::into_inner);
-                        engine.mutate(&storage, &message)
-                    };
-                    reply(&relay, &client, response);
-                });
+                let engine = self.engine.clone();
+                self.serialised(client, reply, move |storage| engine.mutate(storage, &message));
             }
             Route::RemoteImport => {
                 let storage = self.published();
@@ -419,6 +412,25 @@ impl Local {
             }
             Route::Fail(error) => reply(&self.relay, client, failure(&message, &error)),
         }
+    }
+
+    /// Answers off the runtime while holding the storage lock, as the worker's
+    /// writes are serialised upstream.
+    fn serialised(
+        &self,
+        client: &str,
+        reply: impl FnOnce(&Weak<Shared>, &str, Value) + Send + 'static,
+        answer: impl FnOnce(&Published) -> Value + Send + 'static,
+    ) {
+        let storage = self.published();
+        let (lock, relay, client) = (self.storage.clone(), self.relay.clone(), client.to_owned());
+        tokio::task::spawn_blocking(move || {
+            let response = {
+                let _serialised = lock.lock().unwrap_or_else(PoisonError::into_inner);
+                answer(&storage)
+            };
+            reply(&relay, &client, response);
+        });
     }
 
     /// The request with its profile's fields, or the refusal of the profile it names.
@@ -548,6 +560,8 @@ enum Route {
     Updates,
     /// A `hachidori-setup` request.
     Setup,
+    /// A `hachidori-mcp` request: MCP clients' configuration.
+    Mcp,
     /// A linked browser's dictionary upload.
     Upload,
     /// `hd_language_profiles_opt_in`.
@@ -582,6 +596,7 @@ fn forwarded(target: &str) -> Option<&'static [&'static str]> {
         "hoshidicts-worker" => &worker::REQUESTS,
         "hachidori-updates" => &["hd_updates_schedule", "hd_updates_check", "hd_updates_install"],
         "hachidori-setup" => &["hd_setup_install"],
+        mcp::TARGET => &mcp::REQUESTS,
         _ => return None,
     })
 }
@@ -618,6 +633,7 @@ fn route(message: &Value) -> Route {
     match target.and_then(Value::as_str) {
         Some("hachidori-updates") => return Route::Updates,
         Some("hachidori-setup") => return Route::Setup,
+        Some(mcp::TARGET) => return Route::Mcp,
         Some("hoshidicts-offscreen") if kind == "hd_import" => return Route::RemoteImport,
         _ => {}
     }

@@ -220,7 +220,7 @@ fn candidates(source: &Map<String, Value>, term: &Value, language: Pronunciation
     }
     let list = download(&url, deadline, "The pronunciation list")?;
     let Ok(value) = serde_json::from_slice::<Value>(&list.bytes) else {
-        let detail = list.content_type.map(|kind| format!(" ({kind})")).unwrap_or_default();
+        let detail = list.content_type.map_or_default(|kind| format!(" ({kind})"));
         return Err(Failure::new(format!(
             "The pronunciation list is not JSON{detail}. If this URL plays a recording itself, set this source's type to Audio URL in Audio \
              Settings."
@@ -275,7 +275,7 @@ fn candidate_file(candidate: &Candidate, deadline: Instant) -> Result<(String, S
     if download.bytes.is_empty() || !(served_as_audio || looks_like_audio(&download.bytes)) {
         return Err(unusable_recording(&download));
     }
-    let suffix = url::Url::parse(url).map(|url| url.path().rsplit('.').next().unwrap_or_default().to_lowercase()).unwrap_or_default();
+    let suffix = url::Url::parse(url).map_or_default(|url| url.path().rsplit('.').next().unwrap_or_default().to_lowercase());
     let fallback = if !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit()) {
         suffix
     } else {

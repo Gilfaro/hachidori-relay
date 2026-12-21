@@ -106,15 +106,28 @@ fn selected_fields(value: Option<&Value>, fields: &[&str]) -> std::result::Resul
     Ok(fields.iter().filter_map(|field| value.get(*field).map(|found| ((*field).to_owned(), found.clone()))).collect())
 }
 
-/// `selectedTemplateId`.
-fn selected_template_id(value: &Map<String, Value>) -> std::result::Result<Option<Value>, String> {
-    let Some(id) = value.get("templateId") else { return Ok(None) };
-    match id.as_str() {
-        Some(text) if !text.is_empty() && js::length(text) <= 256 && !text.chars().any(|c| c <= '\u{1f}' || c == '\u{7f}') => {
-            Ok(Some(id.clone()))
+/// `linkedIdentifier`.
+fn linked_identifier(value: &Value) -> bool {
+    value.as_str().is_some_and(|text| !text.is_empty() && js::length(text) <= 256 && !text.chars().any(|c| c <= '\u{1f}' || c == '\u{7f}'))
+}
+
+/// `selectedTemplateId`: the Template a request mines with, and the custom
+/// button whose marker substitutions it renders with (`linked-buttons-v1`).
+fn selected_template_id(value: &Map<String, Value>) -> std::result::Result<Map<String, Value>, String> {
+    let mut selected = Map::new();
+    if let Some(id) = value.get("templateId") {
+        if !linked_identifier(id) {
+            return Err("malformed linked Anki Template".to_owned());
         }
-        _ => Err("malformed linked Anki Template".to_owned()),
+        selected.insert("templateId".to_owned(), id.clone());
     }
+    if let Some(id) = value.get("buttonId") {
+        if !linked_identifier(id) {
+            return Err("malformed linked custom button".to_owned());
+        }
+        selected.insert("buttonId".to_owned(), id.clone());
+    }
+    Ok(selected)
 }
 
 /// `selectedProfileId`: the profile a linked request is for, when it names one.
@@ -129,9 +142,7 @@ pub(crate) fn selected_profile_id(value: &Value) -> std::result::Result<Option<V
 }
 
 fn with_template_id(mut request: Map<String, Value>) -> std::result::Result<Map<String, Value>, String> {
-    if let Some(id) = selected_template_id(&request)? {
-        request.insert("templateId".to_owned(), id);
-    }
+    request.extend(selected_template_id(&request)?);
     Ok(request)
 }
 
@@ -161,13 +172,13 @@ fn allow(message: &Value) -> std::result::Result<Value, String> {
     };
     match kind {
         "hd_anki_status" => {
-            if let Some(id) = message.as_object().map(selected_template_id).transpose()?.flatten() {
-                base["templateId"] = id;
+            if let (Some(base), Some(message)) = (base.as_object_mut(), message.as_object()) {
+                base.extend(selected_template_id(message)?);
             }
             return Ok(base);
         }
         "hd_anki_view" => {
-            let mut request = with_template_id(selected_fields(request, &["term", "templateId"])?)?;
+            let mut request = with_template_id(selected_fields(request, &["term", "templateId", "buttonId"])?)?;
             term(&mut request)?;
             base["request"] = Value::Object(request);
         }
@@ -178,11 +189,13 @@ fn allow(message: &Value) -> std::result::Result<Value, String> {
         }
         "hd_anki_word_status" => base["request"] = Value::Object(selected_fields(request, &["headwords"])?),
         "hd_anki_browse" => {
-            base["request"] =
-                Value::Object(with_template_id(selected_fields(request, &["noteIds", "expression", "configKey", "templateId"])?)?);
+            base["request"] = Value::Object(with_template_id(selected_fields(
+                request,
+                &["noteIds", "expression", "configKey", "templateId", "buttonId"],
+            )?)?);
         }
         _ => {
-            const MINING_REQUEST_FIELDS: [&str; 22] = [
+            const MINING_REQUEST_FIELDS: [&str; 23] = [
                 "term",
                 "trace",
                 "generation",
@@ -205,6 +218,7 @@ fn allow(message: &Value) -> std::result::Result<Value, String> {
                 "captureUnavailable",
                 "clientSpeech",
                 "templateId",
+                "buttonId",
                 "allowDuplicate",
             ];
             base["request"] = Value::Object(with_template_id(selected_fields(request, &MINING_REQUEST_FIELDS)?)?);
@@ -214,6 +228,32 @@ fn allow(message: &Value) -> std::result::Result<Value, String> {
         }
     }
     Ok(base)
+}
+
+/// `survivingAnkiNoteIds`: which of `note_ids` Anki still has.
+fn surviving_note_ids(invoke: &Invoke<'_>, note_ids: &[Value]) -> std::result::Result<Vec<Value>, String> {
+    let ids: Option<Vec<i64>> = note_ids.iter().map(positive_id).collect();
+    let query = duplicates::note_ids_query(&ids.unwrap_or_default()).map_err(|error| error.message)?;
+    let live = invoke("findNotes", json!({ "query": query }), None).map_err(|error| error.message)?;
+    let invalid = || "AnkiConnect returned invalid browse note IDs.".to_owned();
+    let live = live.as_array().ok_or_else(invalid)?;
+    let mut surviving: Vec<Value> = Vec::new();
+    for id in live {
+        if !note_ids.iter().any(|known| js::strict_eq(Some(known), Some(id))) {
+            return Err(invalid());
+        }
+        if !surviving.iter().any(|kept| js::strict_eq(Some(kept), Some(id))) {
+            surviving.push(id.clone());
+        }
+    }
+    Ok(surviving)
+}
+
+/// `wordStatusNoteTypes`: Word highlighting's note types (#700), present only
+/// when it names some, so a Template's checked configuration stays as it was
+/// without them.
+pub(super) fn word_status_note_types(options: &Map<String, Value>) -> Option<Value> {
+    options.get("wordHighlightNoteTypes").filter(|types| types.as_array().is_some_and(|types| !types.is_empty())).cloned()
 }
 
 /// `workerReply`: the result's own `ok` and `error`, or success.
@@ -325,7 +365,7 @@ impl Anki {
             let next = change(storage.get(OPTIONS_KEY), state);
             let write = next.as_ref().filter(|next| !state.is_some_and(|state| js::same_json(state, next)));
             saved = next.clone().or_else(|| state.cloned());
-            write.map(|next| Map::from_iter([(cache::KEY.to_owned(), next.clone())])).unwrap_or_default()
+            write.map_or_default(|next| Map::from_iter([(cache::KEY.to_owned(), next.clone())]))
         });
         if let Err(error) = result {
             tracing::warn!(%error, "could not save the Anki duplicate index");
@@ -346,9 +386,37 @@ impl Anki {
     /// `readConfig`: the configuration of the Template `key` names (a Template
     /// id, or a profile's Template key), in its profile's options and language.
     fn read_config(&self, key: Option<&Value>) -> std::result::Result<Option<Map<String, Value>>, String> {
-        let (profile_id, template_id) = profile::template_target(key);
-        let (options, profile) = self.options_and_profile(profile_id.as_deref())?;
-        Ok(Self::config_from(&options, profile.as_ref(), template_id.as_ref()))
+        let target = profile::template_target(key);
+        let (options, profile) = self.options_and_profile(target.profile.as_deref())?;
+        // The button's substitutions as saved here: a button since removed,
+        // moved to another Template or left without them is unavailable rather
+        // than mining with its Template alone.
+        let markers = match &target.button {
+            None => None,
+            Some(id) => {
+                let button = options.get("customButtons").and_then(Value::as_array).and_then(|buttons| {
+                    buttons.iter().find(|button| {
+                        button.get("id").and_then(Value::as_str) == Some(id.as_str()) && button.get("type") == Some(&json!("anki"))
+                    })
+                });
+                let Some(button) = button.filter(|button| button.get("templateId") == target.template.as_ref()) else {
+                    return Ok(None);
+                };
+                match button.get("markers").filter(|markers| js::truthy(Some(markers))) {
+                    Some(markers) => Some(markers.clone()),
+                    None => return Ok(None),
+                }
+            }
+        };
+        Ok(Self::config_from(&options, profile.as_ref(), target.template.as_ref()).map(|mut config| {
+            if let Some(markers) = markers {
+                config.insert("markerSubstitutions".to_owned(), markers);
+            }
+            if let Some(types) = word_status_note_types(&options) {
+                config.insert("wordStatusNoteTypes".to_owned(), types);
+            }
+            config
+        }))
     }
 
     /// `readConfig`'s configuration from the profile's options.
@@ -358,8 +426,7 @@ impl Anki {
         let sources: Vec<Value> = options
             .get("audioSources")
             .and_then(Value::as_array)
-            .map(|sources| sources.iter().filter(|source| source.get("enabled") == Some(&Value::Bool(true))).cloned().collect())
-            .unwrap_or_default();
+            .map_or_default(|sources| sources.iter().filter(|source| source.get("enabled") == Some(&Value::Bool(true))).cloned().collect());
         config.insert("audioSources".to_owned(), Value::Array(sources));
         config.insert("compactGlossary".to_owned(), json!(options.get("smallerAnkiCards") == Some(&Value::Bool(true))));
         // Part of the checked configuration, so toggling Compact popup and Anki
@@ -412,7 +479,10 @@ impl Anki {
             }
         } else {
             let discovery = self.gateway.discover(&config);
-            let resolved = templates::resolve(&config, &discovery.fields);
+            let resolved = templates::substitute_markers(
+                templates::resolve(&config, &discovery.fields),
+                config.get("markerSubstitutions").and_then(Value::as_object),
+            );
             let errors = gateway::availability(&config, Some(&discovery), Some(&resolved));
             Configured { config, config_key, discovery: Some(discovery), resolved: Some(resolved), errors }
         };
@@ -470,7 +540,9 @@ impl Anki {
         let config_key = self.linked_key(&config_key);
         let expression = request.get("term").and_then(|term| term.get("expression")).or_else(|| request.get("expression"));
         let unknown = || object(json!({ "state": "unknown", "canAdd": false, "noteIds": [], "configKey": config_key, "cached": false }));
-        if config.get("duplicateBehavior").and_then(Value::as_str) != Some("prevent") {
+        // The cached index holds the Template's own expressions, which a button
+        // with marker substitutions may not write.
+        if config.get("duplicateBehavior").and_then(Value::as_str) != Some("prevent") || js::truthy(config.get("markerSubstitutions")) {
             return Ok(unknown());
         }
         let duplicate = self.index.peek(&config, expression.filter(|value| !value.is_null()));
@@ -497,20 +569,29 @@ impl Anki {
             return Err(CONFIG_CHANGED.to_owned());
         }
         let invoke = self.config_invoker(&config);
-        let supplied = request.get("noteIds").and_then(Value::as_array).filter(|ids| !ids.is_empty());
-        let mut note_ids: Vec<Value> = supplied.cloned().unwrap_or_default();
+        let mut note_ids: Vec<Value> = request.get("noteIds").and_then(Value::as_array).cloned().unwrap_or_default();
+        let supplied = !note_ids.is_empty();
         let mut repaired = false;
         let expression = request.get("expression").filter(|expression| expression.as_str().is_some_and(|text| !text.is_empty()));
+        let source = index::mining_source(&config);
         // Any term the index can answer for is repaired, so View finds the notes of
         // a duplicate the add check named without ids (Hachidori #683).
         if let Some(expression) = expression
-            && index::source(&config).is_some()
+            && source.is_some()
         {
             let found = self.index.find(self, &config, Some(expression), &invoke, true).map_err(|error| error.message)?;
             if found.note_ids.is_empty() {
                 return Ok(object(json!({ "opened": false, "noteIds": [], "repaired": true })));
             }
             note_ids = found.note_ids.iter().map(|id| json!(id)).collect();
+            repaired = true;
+        } else if supplied && source.is_none() {
+            // Custom first-field identities have no word-index row to repair. An
+            // exact live ID search still lets View recover after an external delete.
+            note_ids = surviving_note_ids(&invoke, &note_ids)?;
+            if note_ids.is_empty() {
+                return Ok(object(json!({ "opened": false, "noteIds": [], "repaired": true })));
+            }
             repaired = true;
         }
         let query = if note_ids.is_empty() {
@@ -540,7 +621,10 @@ impl Anki {
             .and_then(|headwords| headwords.iter().map(Value::as_str).collect::<Option<Vec<&str>>>())
             .ok_or("Word status requires an array of headwords.")?;
         let (options, profile) = self.options_and_profile(profile::request_profile(request).as_deref())?;
-        let anki = profile::in_language(options.get("anki").and_then(Value::as_object).cloned().unwrap_or_default(), profile.as_ref());
+        let mut anki = profile::in_language(options.get("anki").and_then(Value::as_object).cloned().unwrap_or_default(), profile.as_ref());
+        if let Some(types) = word_status_note_types(&options) {
+            anki.insert("wordStatusNoteTypes".to_owned(), types);
+        }
         Ok(object(self.index.statuses(&anki, &headwords)))
     }
 
@@ -584,8 +668,11 @@ impl Anki {
     /// `hd_anki_setup` from a linked Settings page: the selected Template of the
     /// profile it names checked.
     pub(crate) fn setup(&self, message: &Value) -> Value {
-        let selected =
-            message.as_object().map(selected_template_id).transpose().and_then(|id| Ok((id.flatten(), selected_profile_id(message)?)));
+        let selected = message
+            .as_object()
+            .map(selected_template_id)
+            .transpose()
+            .and_then(|selected| Ok((selected.and_then(|mut selected| selected.remove("templateId")), selected_profile_id(message)?)));
         let (template_id, profile_id) = match selected {
             Ok(selected) => selected,
             Err(error) => return super::local::failure(message, &error),

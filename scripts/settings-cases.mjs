@@ -33,7 +33,7 @@ const URLS = ["http://127.0.0.1:8765", "http://127.0.0.1:8765/", "https://anki.e
   "ftp://example.com", "http://user:pass@example.com", "http://user@example.com", "not a url", "http://a/?", "HTTP://EXAMPLE.COM:80/",
   "http://例え.jp/", "http://a\u0001b", "", 5, null];
 const TITLES = ["JMdict", "Freq", "Pitch", "Kanji", "Mixed", "Gone", "", "Hachidori Custom Dictionary"];
-const ACTIONS = ["", "close", "nextEntry", "previousEntry", "playAudioFromSource", "toggleOption", "addNote", "searchRowUp", "bogus", 5];
+const ACTIONS = [...options.KEYBIND_ACTIONS.map((action) => action.id), "bogus", 5];
 
 function junk() {
   return clone(pick(JUNK));
@@ -80,10 +80,19 @@ function button() {
   if (chance(0.1)) return junk();
   const value = {};
   if (chance(0.9)) value.id = pick(["b1", "b2", "", "x".repeat(257), "a\u0001", 7]);
-  if (chance(0.9)) value.type = pick(["link", "anki", "other"]);
+  if (chance(0.9)) value.type = pick(["link", "anki", "other", "action", "script"]);
   if (chance(0.9)) value.label = pick(["Go", " ", "Mine", 5]);
   if (chance(0.7)) value.url = pick(["https://x", "", " "]);
   if (chance(0.6)) value.templateId = pick(["default", "t2", "", null]);
+  // More custom buttons: an action and its argument, an icon, marker substitutions.
+  if (chance(0.5)) value.action = pick(ACTIONS);
+  if (chance(0.4)) value.argument = pick(["", "1", "3", "x", "hoverEnabled", 5]);
+  if (chance(0.4)) value.icon = pick([...options.BUTTON_ICONS, "bogus", 3]);
+  if (chance(0.4)) {
+    value.markers = pick([{ expression: "reading" }, { Expression: " Reading " }, { expression: "expression" }, { "": "x" },
+      { expression: "{x}" }, { glossary: "glossary-first", reading: "furigana" }, { a: 3 }, { a: "b" }, {}, [], "x", null,
+      { [" "]: "x" }, { ["x".repeat(257)]: "y" }, { Sentence: "sentence-furigana", sentence: "cloze-body" }]);
+  }
   return value;
 }
 
@@ -130,7 +139,8 @@ function anki() {
   if (chance(0.35)) {
     const base = options.normaliseAnki(chance(0.5) ? {} : templateConfig());
     if (chance(0.5)) {
-      base.templates.push({ id: pick(["t2", "default", "x"]), name: pick(["Second", "", " "]), ...templateConfig() });
+      base.templates.push({ id: pick(["t2", "default", "x"]), name: pick(["Second", "", " "]),
+        ...(chance(0.4) ? { kanji: pick([true, false, "yes"]) } : {}), ...templateConfig() });
       return clone(chance(0.5) ? options.normaliseAnki(base) : base);
     }
     if (chance(0.3)) base.url = pick(URLS);
@@ -144,6 +154,7 @@ function anki() {
       const template = templateConfig({});
       if (chance(0.8)) template.id = pick(["default", `t${index}`, "", "dup"]);
       if (chance(0.8)) template.name = pick(["Default", "Two", "", "a\u0002"]);
+      if (chance(0.3)) template.kanji = pick([true, false, "yes"]);
       return template;
     }) : junk();
   }
@@ -191,8 +202,12 @@ function value(key) {
     case "keybinds": return chance(0.3) ? clone(options.normaliseOptions({ keybinds: [keybind(), keybind()] }).keybinds)
       : Array.from({ length: Math.floor(random() * 4) }, keybind);
     case "anki": return anki();
-    case "experimental": return chance(0.5) ? clone(options.normaliseExperimental({ crunchyrollMining: chance(0.5) }))
+    case "wordHighlightNoteTypes": return chance(0.2) ? junk() : Array.from({ length: Math.floor(random() * 4) }, () => (chance(0.1) ? junk()
+      : { noteType: pick(["Kiku", "Mining", "", 3]), field: pick(["Word", "Expression", "", null]), ...(chance(0.1) ? { extra: 1 } : {}) }));
+    case "experimental": return chance(0.5) ? clone(options.normaliseExperimental({ crunchyrollMining: chance(0.5), profiles: chance(0.5),
+      avifScreenshots: chance(0.5) }))
       : { googleDocs: pick([true, "x"]), ...(chance(0.5) ? { netflixMining: true } : {}), ...(chance(0.3) ? { crunchyrollMining: pick([true, 1]) } : {}),
+        ...(chance(0.3) ? { profiles: pick([true, 1]) } : {}), ...(chance(0.3) ? { avifScreenshots: pick([true, false]) } : {}),
         ...(chance(0.2) ? { bogus: true } : {}), ...(chance(0.2) ? { youtubeMining: true } : {}),
         ...(chance(0.3) ? { smallerAnkiCards: pick([true, false]) } : {}) };
     default: return pick(["", "JMdict", "Freq", "body { color: red }", 3, null]);

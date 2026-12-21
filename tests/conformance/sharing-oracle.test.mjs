@@ -102,6 +102,28 @@ test("the relay shares language profiles as the extension does", { skip, timeout
     const control = await link(side, "control");
     return worker(control, { type: "hd_options_write", baseRevision: await revision(side), options: { scanLength: 14 } });
   });
+  // More custom buttons: a current reader saves action, script, icon and marker
+  // buttons; an older one (linked-anki-v2 alone) saves the link and Anki buttons
+  // it knows, and the host keeps what that one cannot see.
+  const buttons = [
+    { id: "b-link", type: "link", label: "Search", url: "https://example.com/?q={expression}", icon: "search" },
+    { id: "b-action", type: "action", label: "Close", action: "close", argument: "" },
+    { id: "b-anki", type: "anki", label: "Reading", templateId: "default", markers: { expression: "reading" }, icon: "add" },
+    { id: "b-script", type: "script", label: "Run" },
+  ];
+  result = await step("a current reader saves More custom buttons", async (side) => {
+    const current = await link(side, "current", { hello: { capabilities: ["linked-anki-v1", "linked-anki-v2", "linked-buttons-v1"] } });
+    return worker(current, { type: "hd_options_write", baseRevision: await revision(side), options: { customButtons: buttons } });
+  });
+  assert.equal(result.ok, true, result.error);
+  result = await step("an older reader saves its buttons", async (side) => worker(side.links.older, { type: "hd_options_write",
+    baseRevision: await revision(side), options: { customButtons: [
+      { id: "b-anki", type: "anki", label: "Reading 2", templateId: "default" },
+      { id: "b-new", type: "link", label: "New", url: "https://example.org/{expression}" },
+    ] } }));
+  assert.equal(result.ok, true, result.error);
+  assert.deepEqual(result.options.customButtons.map((button) => button.id), ["b-anki", "b-action", "b-new", "b-script"]);
+  assert.deepEqual(result.options.customButtons[0].markers, { expression: "reading" });
   result = await step("an older state read", async (side) => Object.keys(await worker(side.links.older, { type: "hd_state_read" })).sort());
   assert.deepEqual(result, ["error", "legacyDictionaries", "ok", "requestId", "state", "type"]);
 

@@ -46,16 +46,16 @@ dictionaries from Settings or setup.
 
 ## Compatible Hachidori
 
-Host mode is compatible with Hachidori 0.5.1,
-[`d41c37a`](https://github.com/bee-san/hachidori/commit/d41c37abe4ea54ef6ec885e9517bbf5655f3d718)
-(Nov 10 2026), language profiles included: a 0.5.1 browser can link to the
+Host mode is compatible with Hachidori 0.6.0
+([`6dc5039`](https://github.com/bee-san/hachidori/commit/6dc503963305a028bf454707916327f3eceb35bb),
+Dec 18 2026), language profiles included: a 0.6.0 browser can link to the
 relay, share every language pack the extension ships, mine and look up per
 profile, and use the HTTP API per profile, as with a browser host. Its engine
-is Hoshidicts `088ac5d`, the submodule `d41c37a` pins. What the relay does
+is Hoshidicts `2b6a697`, the submodule `6dc5039` pins. What the relay does
 differently is listed under
 [Differences from the extension](#differences-from-the-extension).
 
-The oracle suites run the extension's own code from a checkout of `d41c37a`
+The oracle suites run the extension's own code from a checkout of `6dc5039`
 (`HACHIDORI_SOURCE`) against the relay and pass:
 
 | Suite (`tests/conformance/`) | What the extension's code checks |
@@ -71,10 +71,15 @@ The oracle suites run the extension's own code from a checkout of `d41c37a`
 | `host`, `api`, `sharing-relay` | the protocol, the HTTP API and the pull from a browser host |
 
 Recorded from it: `src/host/settings/testdata/options.json` (options
-normalisation) and `src/host/anki/testdata/languages.json` (Anki fields in
-each language, `scripts/anki-language-cases.mjs`).
+normalisation, `scripts/settings-cases.mjs`),
+`src/host/settings/testdata/profiles.json` (profiles, copies and rules,
+`scripts/profile-cases.mjs`), `src/host/anki/testdata/languages.json` (Anki
+fields in each language, `scripts/anki-language-cases.mjs`),
+`src/host/registry.json` (language packs, `scripts/registry.mjs`) and
+`src/host/mcp.json` (the MCP host's defaults, choices, ranges and themes,
+`scripts/mcp-metadata.mjs`).
 
-Each of `d41c37a`'s `test/` files that tests host behaviour has a relay
+Each of `6dc5039`'s `test/` files that tests host behaviour has a relay
 counterpart:
 
 | Upstream `test/` | Relay |
@@ -86,7 +91,8 @@ counterpart:
 | `anki*` (but `anki-addon`, `anki-offscreen-audio`), `kanji-group-mining`, `word-status-overrides`, `sentence`, `furigana` | `anki-oracle`, `anki-index*`, `src/host/anki/` |
 | `audio-repository`, `audio-sources`, `audio-languages`, `audio-content` | `src/host/anki/audio.rs`, `anki-oracle` |
 | `api-host`, `yomitan-parity`, `search-*` lookups | `api.test.mjs`, `profiles-oracle`, `src/host/yomitan.rs` |
-| `lookup-stats`, `reader-options`, `advanced-settings`, `experimental-*`, `low-memory-option` | `settings-oracle`, `src/host/settings/` |
+| `lookup-stats`, `reader-options`, `advanced-settings`, `experimental-*`, `low-memory-option`, `custom-button-settings` | `settings-oracle`, `sharing-oracle` (older readers' buttons), `src/host/settings/` |
+| `mcp-host` | `src/host/mcp.rs` |
 
 The rest test the extension's pages, content scripts and Settings (the popup,
 themes, Netflix, YouTube, Crunchyroll, user scripts, keybinds, backups), which
@@ -140,6 +146,64 @@ Behaviour 0.5.1 adds, which the relay follows:
   with highlighting on and a narrower duplicate scope, the profile's index
   keeps a second, all-decks snapshot, and a confirmed write updates both at one
   row revision. Without it, word status is unavailable (`statuses: null`).
+
+Behaviour 0.5.2 adds, which the relay follows:
+
+- profiles of the same language: `hd_profile_add` with a `profileId`, a
+  `name` and `copyFrom` copies that profile's settings (its dictionary groups
+  with new ids) under the new id; removing one of several profiles of a
+  language keeps the language's personal dictionary, lookup counts and marked
+  words ("Another profile still uses this language, ..."), and the original
+  Japanese profile goes last ("Remove the other Japanese profiles first");
+  profile names are kept and patched as the extension does
+  (`applyProfileNamePatch`), and a profile's rules are normalised and stored
+  with its selection;
+- More custom buttons (`linked-buttons-v1`, advertised by the relay): action
+  and script buttons, icons, and Anki buttons with marker substitutions. A
+  request's `buttonId` mines with that button's substitutions, under a
+  configuration key of its own, and a button that is gone, on another
+  Template or malformed is refused. Such a button's notes are Anki's own exact
+  first-field matches, never the duplicate index's, and browsing them drops the
+  note ids Anki no longer has. A reader with `linked-anki-v2` but not
+  `linked-buttons-v1` saves the link and Anki buttons it knows, and the
+  relay keeps the buttons, icons and markers it cannot see
+  (`olderReaderButtons`);
+- Word highlight note types (`wordHighlightNoteTypes`, #700): a highlighting
+  profile's word status reads those note types' fields as well, through a
+  source of their own in place of its All of Anki one; mining's duplicate
+  checks never read them;
+- the MCP host (`hachidori-mcp`, `mcp-configuration-v1`): `hd_mcp_describe`,
+  `hd_mcp_options_write`, `hd_mcp_user_script_write` and
+  `hd_mcp_select_profile`, as the extension's `mcp-host.js` answers them,
+  secrets redacted. The relay runs no pages, so its script status says each
+  linked browser runs the user scripts it receives;
+- accepts the options 0.5.2 writes: `searchRomajiConversion`, custom buttons'
+  `type`, `action`, `argument`, `icon` and `markers`, `wordHighlightNoteTypes`,
+  and the experimental `avifScreenshots` and `profiles` switches.
+
+Behaviour 0.6.0 adds to 0.5.2 (by `fe5de78`; the release commit `6dc5039`
+only sets the version, which the MCP host reports), which the relay follows:
+
+- activation and the popup's behaviour and size are profile settings (#796,
+  upstream docs/profiles.md 7): `lookupMode`, `activationKey`, the scan and
+  hide delays, nesting depth, toolbar position, popup size and scale and the
+  source highlight are stored per profile. A record from before, which holds
+  them at its top level, reads them into every profile that lacks its own, and
+  the next options write stores them there;
+- a lookup's `firstResults` (#811): the head of the full result list, with
+  `partial: true` when more results follow;
+- the remainder furigana split (#789): a run of kanji that neither KANJIDIC nor
+  kanwa splits gives one block the rest of the reading (景色 is 景(け)色(しき)),
+  and kanwa's compounds are read with rendaku too;
+- pitch accent (#810): accent-phrase patterns (`LH.LH.LH`, numbered `2-2-2`)
+  and a pattern's own pronunciation (`LHHLLL ショーコーグン`) in the Anki pitch
+  markers, and the `pitchAccentLongEi` option;
+- the kanji Template (#790): a Template's `kanji` mark, kept by every options
+  write and by the legacy Anki fields' merge.
+
+Not followed, because they live in the browser: the toolbar's "Use this
+profile on this site" (it writes ordinary rules), the settings-only export and
+import file (#793), and the overlay's per-profile lookup mode seeding.
 
 Video media themselves (sentence audio as MP3 or Opus, GIF, WebP or AVIF) are
 recorded by the reading browser, which a linked browser never does, so the
@@ -279,7 +343,7 @@ The relay answers as the extension's `sharing-host.js` does:
 
 - `hello` (protocol 1) gets `{kind: "hello", protocol: 1, version:
   "hachidori-relay/<version>", name: "Hachidori Relay", dictionaryCount,
-  capabilities: ["hoshidicts-api-v1", "linked-import-v1", "linked-anki-v2"], snapshot}`, plus `language-profiles-v1` while the records have profiles (and the snapshot is then their Japanese view). The snapshot is the six keys,
+  capabilities: ["linked-anki-v1", "linked-anki-v2", "linked-buttons-v1", "hoshidicts-api-v1", "linked-import-v1", "mcp-configuration-v1"], snapshot}`, plus `language-profiles-v1` while the records have profiles (and the snapshot is then their Japanese view). The snapshot is the six keys,
   `null` for any that were never set.
 - Another protocol, or a frame that cannot be read, gets `bye` with the
   extension's reason, and the connection is closed.
@@ -542,7 +606,8 @@ already installed on a second run.
   sharing protocol does not forward. A dictionary download is the only archive
   the relay builds.
 - `hd_language_selection_write`, which records the language a browser's
-  Settings shows, has no relay counterpart: the relay has no Settings page.
+  Settings shows, is not shared: each browser keeps its own. The relay stores
+  one only for the MCP host's `hd_mcp_select_profile`.
 - The extension holds change frames back while it decides which view each
   link gets; the relay decides under its store's lock, so no frame goes out
   from an older decision and none needs holding.
@@ -564,8 +629,8 @@ already installed on a second run.
   and parsed once per note instead of once per field.
 - The hello's `name` is `Hachidori Relay` and its `version` is
   `hachidori-relay/<version>`. Its capabilities are the extension's host list:
-  `linked-anki-v1`, `linked-anki-v2`, `hoshidicts-api-v1` and
-  `linked-import-v1`, and `language-profiles-v1` while the records have profiles. A reader that predates Templates mines with the first
+  `linked-anki-v1`, `linked-anki-v2`, `linked-buttons-v1`, `hoshidicts-api-v1`,
+  `linked-import-v1` and `mcp-configuration-v1`, and `language-profiles-v1` while the records have profiles. A reader that predates Templates mines with the first
   one and edits its legacy fields, as with the extension.
 - The recommended-dictionary installer's entries report their download bytes,
   the installing phase and the installation's duration, as the extension's do.
@@ -576,6 +641,11 @@ already installed on a second run.
 - The update schedule is looked at once a minute rather than by a browser
   alarm, and not while a browser host is connected at `/host`: that browser
   runs its own schedule, and the relay mirrors its dictionaries.
+- HTTPS dictionary update URLs (`indexUrl`, `downloadUrl`) are canonicalised
+  with consecutive path slashes collapsed (for example
+  `https://kotu.io//yomitan//index_pitch.json` becomes
+  `https://kotu.io/yomitan/index_pitch.json`), and existing stored entries are
+  migrated to their canonical URLs on load, mirror, check, and update.
 - Download progress is not reported (the extension reports it only to its
   installer). An update index is read for at most two minutes and 16 MiB; the
   extension's limit is two minutes without data.

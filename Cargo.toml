@@ -1,8 +1,8 @@
 [package]
 name = "hachidori-relay"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
-rust-version = "1.99"
+rust-version = "1.100.1"
 license = "GPL-3.0-or-later"
 description = "Standalone Rust reimplementation of the Hachidori sharing relay and its Yomitan-compatible HTTP API"
 readme = "README.md"
@@ -39,7 +39,7 @@ hyper = { version = "1.12.0", features = ["server", "http1"] }
 hyper-util = { version = "0.1.21", features = ["tokio"] }
 percent-encoding = "2.3.2"
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = { version = "1.0.154", features = ["raw_value"] }
+serde_json = { version = "1.0.157", features = ["raw_value"] }
 sha1_smol = "1.0.1"
 socket2 = "0.6.5"
 thiserror = "2.0.21"
@@ -90,6 +90,7 @@ multiple_crate_versions = "allow"
 module_name_repetitions = "allow"
 unwrap_used = "warn"
 expect_used = "warn"
+panic = "warn"
 dbg_macro = "warn"
 print_stdout = "warn"
 print_stderr = "warn"

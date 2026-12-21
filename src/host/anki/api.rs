@@ -23,7 +23,7 @@ fn card_format(template: &Value) -> Value {
     let empty = Map::new();
     let config = template.as_object().unwrap_or(&empty);
     let fields: Vec<(String, Value)> = if let Some(saved) = config.get("fieldTemplates").filter(|value| !value.is_null()) {
-        saved.as_object().map(|saved| saved.iter().map(|(name, value)| (name.clone(), value.clone())).collect()).unwrap_or_default()
+        saved.as_object().map_or_default(|saved| saved.iter().map(|(name, value)| (name.clone(), value.clone())).collect())
     } else {
         // `ankiMappedFieldNames(config)`: the mapped fields, first spelling winning.
         let mut names: Vec<String> = Vec::new();
@@ -87,8 +87,7 @@ impl Anki {
         let sources: Vec<Value> = options
             .get("audioSources")
             .and_then(Value::as_array)
-            .map(|sources| sources.iter().filter(|source| source.get("enabled") == Some(&Value::Bool(true))).cloned().collect())
-            .unwrap_or_default();
+            .map_or_default(|sources| sources.iter().filter(|source| source.get("enabled") == Some(&Value::Bool(true))).cloned().collect());
         if sources.is_empty() {
             return None;
         }
@@ -119,9 +118,7 @@ impl Anki {
         let (built, media) = self.render_plain(request, &templates, audio, layout, profile).map_err(|error| error.message)?;
         let fields = markers
             .iter()
-            .map(|marker| {
-                (marker.clone(), built.iter().find(|(name, _)| name == marker).map(|(_, value)| value.clone()).unwrap_or_default())
-            })
+            .map(|marker| (marker.clone(), built.iter().find(|(name, _)| name == marker).map_or_default(|(_, value)| value.clone())))
             .collect();
         Ok(Rendered { fields, media: media.into_iter().map(|item| (item.dictionary, item.path, item.filename)).collect() })
     }

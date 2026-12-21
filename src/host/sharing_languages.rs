@@ -218,6 +218,7 @@ pub(crate) fn japanese_reply(kind: &str, response: Value) -> Value {
     // Today's hd_state_read reply has no language codes.
     if kind == "hd_state_read" {
         next.remove("languages");
+        next.remove("profileLanguages");
     }
     Value::Object(next)
 }
@@ -523,9 +524,13 @@ mod tests {
         assert_eq!(japanese["options"]["revision"], 10);
         let lone = object(json!({ "lookupStats:\"en\":[\"a\",\"\"]": { "term": "a" } }));
         assert_eq!(japanese_changes(&lone, Some(&descriptor)), None);
-        let reply = japanese_reply("hd_state_read", json!({ "ok": true, "state": records["dictionaryState"], "languages": ["ja", "en"] }));
+        let reply = japanese_reply(
+            "hd_state_read",
+            json!({ "ok": true, "state": records["dictionaryState"], "languages": ["ja", "en"], "profileLanguages": { "ja": "ja", "en": "en" } }),
+        );
         assert_eq!(reply["state"]["schemaVersion"], 1);
         assert!(reply.get("languages").is_none());
+        assert!(reply.get("profileLanguages").is_none());
         assert_eq!(japanese_reply("hd_lookup", json!({ "ok": true, "results": [] })), json!({ "ok": true, "results": [] }));
         assert_eq!(record_languages(worker::OPTIONS_KEY, Some(&records["options"])), BTreeSet::from(["en".to_owned()]));
         let mut held = records;

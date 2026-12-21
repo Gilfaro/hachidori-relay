@@ -66,10 +66,11 @@ AnkiConnect: the duplicate index, word status, "open in Anki", the add check, an
 overwriting notes with their fields rendered from the Templates, dictionary images, pronunciations
 and screenshots (also for the HTTP API's `ankiFields`), and managed dictionary updates with their
 schedule, and installing the recommended dictionaries, both downloaded by the relay. [docs/host-mode.md](docs/host-mode.md)
-describes it. It follows Hachidori 0.5.1
-[`d41c37a`](https://github.com/bee-san/hachidori/commit/d41c37abe4ea54ef6ec885e9517bbf5655f3d718)
+describes it. It follows Hachidori 0.6.0
+([`6dc5039`](https://github.com/bee-san/hachidori/commit/6dc503963305a028bf454707916327f3eceb35bb))
 with language profiles: it hosts every language pack the extension ships, and
-shares, mines and answers the HTTP API per profile, as a 0.5.1 browser host does.
+shares, mines and answers the HTTP API per profile, as a 0.6.0 browser host does,
+along with More custom buttons and the MCP host's configuration requests.
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
@@ -120,7 +121,7 @@ cargo build --release      # target/release/hachidori-relay
 cargo build --release --features host   # with host mode
 ```
 
-Rust 1.99 or later, x86_64 Windows (MSVC or GNU) or Linux.
+Rust 1.100.1 or later, x86_64 Windows (MSVC or GNU) or Linux.
 
 ## Testing
 

@@ -313,10 +313,12 @@ test("the relay reads an earlier release's records as the extension does", { ski
   for (const key of ["hoverDelayMs", "definitionBlurEnabled", "mediaCapture"]) assert.equal(Object.hasOwn(migrated, key), false, key);
   assert.equal(Object.hasOwn(migrated.experimental, "mediaMining"), false);
   // 0.5.1: the popup script becomes one user script; the old experimental video
-  // and Docs switches are not features any more.
+  // and Docs switches are not features any more. 0.5.2 adds AVIF screenshots and
+  // profiles.
   assert.equal(Object.hasOwn(migrated, "customPopupJavascript"), false);
   assert.equal(migrated.userScripts.length, 1);
-  assert.deepEqual(Object.keys(migrated.experimental).sort(), ["crunchyrollMining", "multipleLanguages", "netflixMining"]);
+  assert.deepEqual(Object.keys(migrated.experimental).sort(), ["avifScreenshots", "crunchyrollMining", "multipleLanguages", "netflixMining",
+    "profiles"]);
   assert.equal(migrated.anki.templates.length, 1);
   assert.equal(migrated.anki.templates[0].deck, "Mining::Japanese");
   assert.deepEqual(migrated.customButtons.map((button) => button.id), ["legacy-link-1"]);

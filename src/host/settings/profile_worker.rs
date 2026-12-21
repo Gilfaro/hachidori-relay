@@ -75,6 +75,70 @@ fn language_of<'a>(languages: &'a [(String, String)], id: &str) -> Option<&'a st
     languages.iter().find(|(profile, _)| profile == id).map(|(_, language)| language.as_str())
 }
 
+/// `WORKER_HANDLERS.hd_language_selection_write`: the installation-local
+/// active profile, automatic switching and profile rules (upstream
+/// docs/languages.md 4.4). Never forwarded to a sharing host; the relay's own
+/// selection is what MCP clients choose (`hd_mcp_select_profile`).
+pub(crate) fn language_selection_write(storage: &impl Storage, message: &Value) -> Result<Map<String, Value>> {
+    let options = storage.read(worker::OPTIONS_KEY);
+    if !profiles::has_profiles(options.as_ref()) {
+        return Err("Add a second language before choosing one.".into());
+    }
+    let base = message.get("baseRevision");
+    if js::whole(base).is_none() {
+        return Err("the language selection write carried no valid base revision".into());
+    }
+    let current = profiles::normalise_language_selection(storage.read(profiles::LANGUAGE_SELECTION_KEY).as_ref());
+    if !strict_eq(base, current.get("revision")) {
+        return Ok(object(
+            json!({ "ok": false, "conflict": true, "error": "The language changed in another page.", "selection": current }),
+        ));
+    }
+    let ids: Vec<String> = profile_languages(options.as_ref()).into_iter().map(|(id, _)| id).collect();
+    let known = |id: &Value| id.as_str().is_some_and(|id| ids.iter().any(|known| known == id));
+    if let Some(active) = message.get("activeProfileId")
+        && !known(active)
+    {
+        return Err(coded(PROFILE_REMOVED, "profile-missing"));
+    }
+    if message.get("autoSwitch").is_some_and(|switch| !switch.is_boolean()) {
+        return Err("the language selection write carried an invalid automatic switch".into());
+    }
+    let current_rules = current.get("rules").cloned().unwrap_or(json!([]));
+    let rules = match message.get("rules") {
+        None => current_rules.clone(),
+        Some(rules) => {
+            let normalised = Value::Array(profiles::normalise_profile_rules(Some(rules)));
+            // Rules arrive in their stored shape, which Settings writes whole.
+            if !js::same_json(&normalised, rules) {
+                return Err("the language selection write carried an invalid rule".into());
+            }
+            normalised
+        }
+    };
+    if rules.as_array().is_some_and(|rules| rules.iter().any(|rule| !known(&rule["profileId"]))) {
+        return Err(coded(PROFILE_REMOVED, "profile-missing"));
+    }
+    let revision = current["revision"].as_i64().unwrap_or_default() + 1;
+    let mut next = object(json!({
+        "revision": revision,
+        "activeProfileId": message.get("activeProfileId").unwrap_or(&current["activeProfileId"]),
+        "autoSwitch": message.get("autoSwitch").unwrap_or(&current["autoSwitch"]),
+    }));
+    if rules.as_array().is_some_and(|rules| !rules.is_empty()) {
+        next.insert("rules".to_owned(), rules.clone());
+    }
+    if storage.read(profiles::LANGUAGE_SELECTION_KEY).is_some()
+        && next["activeProfileId"] == current["activeProfileId"]
+        && next["autoSwitch"] == current["autoSwitch"]
+        && js::same_json(&rules, &current_rules)
+    {
+        return Ok(object(json!({ "selection": current })));
+    }
+    storage.write(object(json!({ profiles::LANGUAGE_SELECTION_KEY: next })))?;
+    Ok(object(json!({ "selection": next })))
+}
+
 /// `[...new Set(profileLanguages(options).values())]`.
 pub(crate) fn distinct_languages(options: Option<&Value>) -> Vec<String> {
     let mut languages: Vec<String> = Vec::new();
@@ -325,12 +389,17 @@ pub(crate) fn options_write(
             "error": "Settings changed in another page. Review your changes before saving again.", "options": current,
         })));
     }
-    let global_only = patch.keys().all(|key| profiles::GLOBAL_OPTION_KEYS.contains(&key.as_str())) && message.get("packSettings").is_none();
+    let global_only = patch.keys().all(|key| profiles::GLOBAL_OPTION_KEYS.contains(&key.as_str()))
+        && message.get("packSettings").is_none()
+        && message.get("profileName").is_none();
     let profile_id = if global_only { None } else { Some(request_profile_id(message, stored)?) };
     let target = profile_id.as_deref().unwrap_or(JAPANESE);
     let mut next = Value::Object(profiles::apply_options_patch(stored, patch, target)?);
     if let Some(pack_settings) = message.get("packSettings") {
         next = profiles::apply_pack_settings_patch(Some(&next), Some(pack_settings), target)?;
+    }
+    if let Some(name) = message.get("profileName") {
+        next = profiles::apply_profile_name_patch(Some(&next), name, target)?;
     }
     if let Some(id) = profile_id.as_deref()
         && !state.is_null()
@@ -537,22 +606,31 @@ fn profile_cas_language(message: &Value, stored_options: Option<&Value>) -> Resu
     language.filter(|code| language_code(code)).map(str::to_owned).ok_or_else(|| "the language request named no language".into())
 }
 
-/// `addedProfileOptions`: a profile added after the ones there are, copying the
-/// settings of `copyFrom`.
+/// `addedProfileOptions`: a new language's profile, with the language's code as
+/// its id, starting from the language-free settings of `copyFrom`; or, for a
+/// request that names its own `profileId`, a copy of a profile of the same
+/// language under that id and `name` (upstream docs/profiles.md 5.1).
 fn added_profile_options(message: &Value, stored_options: Option<&Value>, language: &str) -> Result<Value> {
     let Some(descriptor) = registry::get(language) else {
         return Err(coded(format!("This Hachidori has no pack for {language}."), "language-unknown"));
     };
     let mut record = profiles::options_with_profiles(stored_options);
     let list = array(record.get("profiles"));
+    let source_id = message.get("copyFrom").filter(|id| !id.is_null()).cloned().unwrap_or_else(|| Value::from(JAPANESE));
+    let Some(source) = list.iter().find(|profile| profile["id"] == source_id) else {
+        return Err(coded("The profile to copy settings from was removed.", "profile-missing"));
+    };
+    if message.get("profileId").is_some() {
+        let copied = copied_profile(message, list, source, language)?;
+        let mut list = list.to_vec();
+        list.push(copied);
+        record["profiles"] = Value::Array(list);
+        return Ok(record);
+    }
     if list.iter().any(|profile| profile["language"] == language) {
         let name = descriptor["name"].as_str().unwrap_or(language);
         return Err(coded(format!("{name} is already one of your languages."), "language-present"));
     }
-    let source_id = message.get("copyFrom").filter(|id| !id.is_null()).cloned().unwrap_or_else(|| Value::from(JAPANESE));
-    let Some(source) = list.iter().find(|profile| profile["id"] == source_id) else {
-        return Err(coded("The language to copy settings from was removed.", "profile-missing"));
-    };
     let new_id = || worker::random_uuid().unwrap_or_else(|_| format!("{:x}", js::now().to_bits()));
     let settings = profiles::new_profile_settings(source.get("settings"), Some(descriptor), new_id);
     let added = json!({
@@ -562,6 +640,25 @@ fn added_profile_options(message: &Value, stored_options: Option<&Value>, langua
     list.push(added);
     record["profiles"] = Value::Array(list);
     Ok(record)
+}
+
+/// `copiedProfileOptions`' profile: the source's settings and pack settings
+/// verbatim, under a new id that names no language.
+fn copied_profile(message: &Value, list: &[Value], source: &Value, language: &str) -> Result<Value> {
+    let id = message.get("profileId").and_then(Value::as_str).unwrap_or_default();
+    if id.is_empty() || language_code(id) || list.iter().any(|profile| profile["id"] == id) {
+        return Err("the profile request named an invalid new profile id".into());
+    }
+    if source["language"] != language {
+        return Err("a copied profile keeps its language".into());
+    }
+    let mut copied = object(json!({ "id": id, "language": language }));
+    if let Some(name) = profiles::profile_name(message.get("name")) {
+        copied.insert("name".to_owned(), Value::from(name));
+    }
+    copied.insert("settings".to_owned(), source["settings"].clone());
+    copied.insert("packSettings".to_owned(), Value::Object(object(source.get("packSettings").cloned().unwrap_or(Value::Null))));
+    Ok(Value::Object(copied))
 }
 
 /// `removedProfileOptions`: a profile removed; with no profile named, the
@@ -583,6 +680,24 @@ fn removed_profile_options(message: &Value, stored_options: Option<&Value>, lang
     }
     if list.len() == 1 {
         return Err("The last language cannot be removed.".into());
+    }
+    let removed = list.iter().find(|profile| profile.get("id") == Some(profile_id)).cloned().unwrap_or(Value::Null);
+    let siblings = list.iter().any(|profile| profile.get("id") != Some(profile_id) && profile["language"] == removed["language"]);
+    // The `ja` profile is the Japanese one older code, linked browsers and the
+    // Relay API know, so its copies go first (upstream docs/profiles.md 5.3).
+    if siblings && removed["id"] == JAPANESE {
+        return Err(coded(
+            "Remove the other Japanese profiles first: this one is the Japanese profile linked browsers and other apps use.",
+            "profile-original",
+        ));
+    }
+    // The personal dictionary, counts and marks belong to the language, which
+    // another profile still reads in.
+    if siblings && message.get("erase") == Some(&Value::Bool(true)) {
+        return Err(coded(
+            "Another profile still uses this language, so its personal dictionary, lookup counts and marked words are kept.",
+            "language-in-use",
+        ));
     }
     let kept: Vec<Value> = list.into_iter().filter(|profile| profile.get("id") != Some(profile_id)).collect();
     record.insert("profiles".to_owned(), Value::Array(kept));
@@ -705,20 +820,31 @@ fn erase_language_records(
 }
 
 /// `selectionAfterRemoval`: removing the active profile moves lookups to
-/// Japanese, else to the first profile left, in the same write.
+/// Japanese, else to the first profile left, and the profile's rules go, in
+/// the same write.
 fn selection_after_removal(selection: Option<&Value>, profile_id: Option<&Value>, options: &Value) -> Option<Value> {
-    let current = profiles::normalise_language_selection(selection);
     let (Some(_), Some(profile_id)) = (selection, profile_id) else { return None };
-    if !strict_eq(current.get("activeProfileId"), Some(profile_id)) {
+    let mut current = profiles::normalise_language_selection(selection);
+    let rules = current.as_object_mut().and_then(|fields| fields.remove("rules")).unwrap_or_else(|| json!([]));
+    let rules = array(Some(&rules));
+    let kept: Vec<Value> = rules.iter().filter(|rule| !strict_eq(rule.get("profileId"), Some(profile_id))).cloned().collect();
+    let active = strict_eq(current.get("activeProfileId"), Some(profile_id));
+    if !active && kept.len() == rules.len() {
         return None;
     }
-    let left = profiles::profiles(Some(options));
-    let next =
-        left.iter().find(|profile| profile["id"] == JAPANESE).or_else(|| left.first()).map_or(Value::Null, |profile| profile["id"].clone());
-    let mut selection = current;
-    selection["revision"] = js::number(js::to_number(selection.get("revision")) + 1.0);
-    selection["activeProfileId"] = next;
-    Some(selection)
+    if active {
+        let left = profiles::profiles(Some(options));
+        current["activeProfileId"] = left
+            .iter()
+            .find(|profile| profile["id"] == JAPANESE)
+            .or_else(|| left.first())
+            .map_or(Value::Null, |profile| profile["id"].clone());
+    }
+    current["revision"] = js::number(js::to_number(current.get("revision")) + 1.0);
+    if !kept.is_empty() {
+        current["rules"] = Value::Array(kept);
+    }
+    Some(current)
 }
 
 /// `hd_profile_cas` (`profileCas`): options and `dictionaryState` in one

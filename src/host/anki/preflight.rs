@@ -120,7 +120,7 @@ fn valid_result(request: &Value) -> bool {
 }
 
 fn checked_decision(invoke: &Invoke<'_>, prepared: &Prepared, addable: bool, error: Option<String>) -> Decision {
-    let templates = prepared.current.resolved.as_ref().map(|resolved| resolved.templates.clone()).unwrap_or_default();
+    let templates = prepared.current.resolved.as_ref().map_or_default(|resolved| resolved.templates.clone());
     Decision {
         state: if addable { "addable" } else { "invalid" },
         can_add: addable,
@@ -201,7 +201,7 @@ impl Anki {
         }
         let config = &prepared.current.config;
         let expression = request["term"].get("expression").or_else(|| request.get("expression")).filter(|value| !value.is_null());
-        let Some(source) = index::source(config) else { return unindexed_decision(invoke, prepared) };
+        let Some(source) = index::mining_source(config) else { return unindexed_decision(invoke, prepared) };
         let mut found = self.index.find(self, config, expression, invoke, false)?;
         if !found.note_ids.is_empty() && behavior(prepared) == "overwrite" {
             let mut inspected = index::inspect(invoke, &source, expression, &found.note_ids)?;
@@ -327,7 +327,7 @@ impl Anki {
         let (Some(discovery), Some(resolved)) = (&current.discovery, &current.resolved) else {
             return Err(Failure::new("Choose an Anki note type in Settings."));
         };
-        let first = discovery.fields.first().map(|field| resolved.value(field)).unwrap_or_default();
+        let first = discovery.fields.first().map_or_default(|field| resolved.value(field));
         if preflight && resolved.templates.len() == 1 && first.eq_ignore_ascii_case("{expression}") {
             // No dictionary reads or engine status just to ask Anki about a word
             // this lookup already supplied.
@@ -342,7 +342,7 @@ impl Anki {
         if sources && templates::marker_names(first).iter().any(|name| name == "audio") {
             resources.audio = Some(Self::audio(request, &current.config)?);
         }
-        let pronunciation = resources.audio.as_ref().map(|file| format!("[sound:{}]", file.filename)).unwrap_or_default();
+        let pronunciation = resources.audio.as_ref().map_or_default(|file| format!("[sound:{}]", file.filename));
         let (fields, media) =
             self.render(request, &resolved.templates, &pronunciation, Layout::of(&current.config), current.config.get("profile"))?;
         resources.media = media;
@@ -443,7 +443,7 @@ impl Anki {
         let config = &current.config;
         let model = config.get("model").and_then(Value::as_str).unwrap_or_default();
         if js::trim(duplicates::field(&fields, &first_field).unwrap_or_default()).is_empty() {
-            let template = current.resolved.as_ref().map(|resolved| resolved.value(&first_field)).unwrap_or_default();
+            let template = current.resolved.as_ref().map_or_default(|resolved| resolved.value(&first_field));
             let expression = request["term"].get("expression").or_else(|| request.get("expression"));
             let term = match expression.and_then(Value::as_str) {
                 Some(text) if !js::trim(text).is_empty() => format!("“{text}”"),

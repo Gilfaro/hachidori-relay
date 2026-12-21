@@ -9,7 +9,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::host::js;
+use crate::host::{js, remote};
 
 /// `DICT_ROOT`: where the browser's packages live, which their paths still name.
 const DICT_ROOT: &str = "/dicts";
@@ -150,8 +150,8 @@ pub(crate) fn from_index(dir: &Path, path: &str) -> Result<Value, String> {
         "favorite": false,
         "revision": text(index.get("revision")),
         "isUpdatable": index.get("isUpdatable") == Some(&Value::Bool(true)),
-        "indexUrl": optional_text(index.get("indexUrl")),
-        "downloadUrl": optional_text(index.get("downloadUrl")),
+        "indexUrl": remote::canonical_url(index.get("indexUrl")),
+        "downloadUrl": remote::canonical_url(index.get("downloadUrl")),
         "language": optional_text(index.get("sourceLanguage")),
         "frequencyMode": optional_text(index.get("frequencyMode")),
         "termCount": js::number(counts("/counts/terms/total")),

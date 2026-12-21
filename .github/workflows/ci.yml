@@ -23,8 +23,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           submodules: recursive
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: 1.100.1
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       # Hoshidicts is C++23 and uses std::ranges::to, which needs GCC 14; Ubuntu 24.04
@@ -56,7 +57,7 @@ jobs:
     name: oracles
     runs-on: ubuntu-latest
     env:
-      HACHIDORI_COMMIT: d41c37abe4ea54ef6ec885e9517bbf5655f3d718
+      HACHIDORI_COMMIT: 6dc503963305a028bf454707916327f3eceb35bb
       HACHIDORI_ORACLES: required
     steps:
       - uses: actions/checkout@v7
@@ -67,7 +68,9 @@ jobs:
           repository: bee-san/hachidori
           ref: ${{ env.HACHIDORI_COMMIT }}
           path: .hachidori
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
       - uses: Swatinem/rust-cache@v2
       - name: GCC 14
         run: |
@@ -94,13 +97,15 @@ jobs:
           tests/conformance/profiles-oracle.test.mjs tests/conformance/sharing-oracle.test.mjs
 
   msrv:
-    name: MSRV (1.99)
+    name: MSRV (1.100.1)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
           submodules: recursive
-      - uses: dtolnay/rust-toolchain@1.99
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
       - uses: Swatinem/rust-cache@v2
       # Hoshidicts is C++23 and uses std::ranges::to, which needs GCC 14; Ubuntu 24.04
       # defaults to GCC 13 but has 14 preinstalled.

@@ -77,6 +77,29 @@ impl Forms {
     }
 }
 
+/// `rendakuForms`: a reading with rendaku, its first kana voiced (か が, は ば
+/// ぱ, ち じ).
+fn rendaku_forms(reading: &[u16]) -> Vec<Text> {
+    let first = reading.first().copied();
+    let mut forms = Vec::new();
+    if contains_unit(DAKUTEN_KANA, first) {
+        forms.push(concat(&[&[reading[0] + 1], &reading[1..]]));
+    }
+    if contains_unit(HANDAKUTEN_KANA, first) {
+        forms.push(concat(&[&[reading[0] + 2], &reading[1..]]));
+    }
+    // ち and つ also voice as じ and ず.
+    let zi_zu = match first {
+        Some(0x3061) => Some(0x3058),
+        Some(0x3064) => Some(0x305a),
+        _ => None,
+    };
+    if let Some(voiced) = zi_zu {
+        forms.push(concat(&[&[voiced], &reading[1..]]));
+    }
+    forms
+}
+
 /// `kanjiReadingForms`: the ways a kanji can be read inside a word, from its
 /// readings in KANJIDIC's notation (`す.く`).
 fn kanji_reading_forms(readings: &str) -> Vec<Text> {
@@ -96,21 +119,8 @@ fn kanji_reading_forms(readings: &str) -> Vec<Text> {
         }
     }
     for form in forms.0.clone() {
-        let first = form.first().copied();
-        if contains_unit(DAKUTEN_KANA, first) {
-            forms.add(concat(&[&[form[0] + 1], &form[1..]]));
-        }
-        if contains_unit(HANDAKUTEN_KANA, first) {
-            forms.add(concat(&[&[form[0] + 2], &form[1..]]));
-        }
-        // ち and つ also voice as じ and ず.
-        let zi_zu = match first {
-            Some(0x3061) => Some(0x3058),
-            Some(0x3064) => Some(0x305a),
-            _ => None,
-        };
-        if let Some(voiced) = zi_zu {
-            forms.add(concat(&[&[voiced], &form[1..]]));
+        for voiced in rendaku_forms(&form) {
+            forms.add(voiced);
         }
     }
     for form in forms.0.clone() {
@@ -170,13 +180,19 @@ struct Compound {
     readings: Vec<CompoundReading>,
 }
 
-/// `parseKanjiCompound`.
+/// `parseKanjiCompound`: a compound and its readings, each with rendaku too
+/// (助太刀 すけだち, as [`kanji_reading_forms`] gives a kanji).
 fn parse_compound(compound: &str, readings: &str) -> Compound {
     let characters: Vec<String> = compound.chars().map(String::from).collect();
     let readings = readings
         .split(' ')
+        .map(utf16)
+        .flat_map(|reading| {
+            let voiced = rendaku_forms(&reading);
+            std::iter::once(reading).chain(voiced)
+        })
         .map(|reading| {
-            let parts: Vec<Text> = reading.split('|').map(utf16).collect();
+            let parts: Vec<Text> = reading.split(|&unit| unit == u16::from(b'|')).map(<[u16]>::to_vec).collect();
             let shares = if parts.len() == 1 {
                 (0..characters.len()).map(|index| (index == 0).then_some(0)).collect()
             } else {
@@ -195,13 +211,39 @@ fn parse_compound(compound: &str, readings: &str) -> Compound {
     Compound { characters, readings }
 }
 
-/// `createKanwaReadings`: what Jitendex's kanwa data adds to KANJIDIC.
+/// `createKanwaReadings`: what Jitendex's kanwa data adds to KANJIDIC, and the
+/// forms [`read_remainder_run`] reads a character by.
 struct Kanwa {
     readings: KanjiReadings,
     compounds: HashMap<String, Vec<Compound>>,
+    remainder: Mutex<HashMap<String, &'static [Text]>>,
 }
 
 impl Kanwa {
+    /// `remainderReadings`: a kanji's kanwa forms without those that are only
+    /// the start of a longer one, such as a kun'yomi's stem without its
+    /// okurigana (明 あ of あ.かり, 浮 う of う.く), which a word's reading starts
+    /// with too easily for [`read_remainder_run`] to give the rest to another
+    /// kanji. An ichidan verb's stem stays (見 み of み.る).
+    fn remainder_forms(&self, character: &str) -> &'static [Text] {
+        let mut cache = self.remainder.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(forms) = cache.get(character) {
+            return forms;
+        }
+        let all = self.readings.forms(character);
+        let forms: Vec<Text> = all
+            .iter()
+            .filter(|form| {
+                all.contains(&concat(&[form, &utf16("る")])) || !all.iter().any(|other| other.len() > form.len() && other.starts_with(form))
+            })
+            .cloned()
+            .collect();
+        // Leaked once per kanji, as KanjiReadings' forms are.
+        let forms: &'static [Text] = Box::leak(forms.into_boxed_slice());
+        cache.insert(character.to_owned(), forms);
+        forms
+    }
+
     fn adds(&self, character: &str) -> bool {
         self.readings.table.contains_key(character) || self.compounds.contains_key(character)
     }
@@ -244,10 +286,13 @@ fn tables() -> &'static Tables {
         let kanji: &'static KanjiReadings = Box::leak(Box::new(KanjiReadings::new(kanjidic.readings, None)));
         let mut compounds: HashMap<String, Vec<Compound>> = HashMap::new();
         for (compound, readings) in &kanwa.compounds {
-            let first = compound.chars().next().map(String::from).unwrap_or_default();
+            let first = compound.chars().next().map_or_default(String::from);
             compounds.entry(first).or_default().push(parse_compound(compound, readings));
         }
-        Tables { kanji, kanwa: Kanwa { readings: KanjiReadings::new(kanwa.readings, Some(kanji)), compounds } }
+        Tables {
+            kanji,
+            kanwa: Kanwa { readings: KanjiReadings::new(kanwa.readings, Some(kanji)), compounds, remainder: Mutex::new(HashMap::new()) },
+        }
     })
 }
 
@@ -256,8 +301,9 @@ fn tables() -> &'static Tables {
 /// share starts and then the reading's length.
 type Bounds = Option<Vec<Option<usize>>>;
 
-/// `readKanjiRun` over `characters` (code points) and `reading`.
-fn read_kanji_run(characters: &[String], reading: &[u16], readings: &KanjiReadings) -> Bounds {
+/// `readKanjiRun` over `characters` (code points) and `reading`, each character
+/// read by one of `readings`' forms of it.
+fn read_kanji_run(characters: &[String], reading: &[u16], readings: impl Fn(&str) -> &'static [Text]) -> Bounds {
     // Where the characters so far can end in the reading, each with where the
     // last one's share starts there, or None where more than one split ends there.
     let mut ends: Vec<(usize, Option<usize>)> = vec![(0, Some(0))];
@@ -265,7 +311,7 @@ fn read_kanji_run(characters: &[String], reading: &[u16], readings: &KanjiReadin
     let mut forms: &[Text] = &[];
     for character in characters {
         if character != "々" {
-            forms = readings.forms(character);
+            forms = readings(character);
         }
         let mut next: Vec<(usize, Option<usize>)> = Vec::new();
         for &(end, start) in &ends {
@@ -380,6 +426,50 @@ fn read_from(
     found
 }
 
+/// `readRemainderRun` (#789): how a run of kanji that KANJIDIC and kanwa read no
+/// split of reads: each character by one of its remainder forms
+/// ([`Kanwa::remainder_forms`]) but one block of characters, which takes the
+/// rest of the reading, as with jukujikun or a reading the tables lack: 景色
+/// けしき is 景(け)色(しき) and 乳母車 うばぐるま is 乳母(うば)車(ぐるま). The shortest
+/// block that reads counts (目論見 もくろみ is 目(もく)論(ろ)見(み), not
+/// 目(もく)論見(ろみ)). [`read_kanwa_run`]'s result, with `None` after the first
+/// character of the block; `None` where no block reads, or more than one split
+/// with the shortest one does.
+fn read_remainder_run(characters: &[String], reading: &[u16], kanwa: &Kanwa) -> Bounds {
+    let forms = |character: &str| kanwa.remainder_forms(character);
+    for length in 1..characters.len() {
+        let mut found: Option<Vec<Option<usize>>> = None;
+        for start in 0..=characters.len() - length {
+            let (before, after) = (&characters[..start], &characters[start + length..]);
+            for block_start in 0..reading.len() {
+                let Some(head) = read_kanji_run(before, &reading[..block_start], forms) else { continue };
+                for block_end in block_start + 1..=reading.len() {
+                    let Some(tail) = read_kanji_run(after, &reading[block_end..], forms) else { continue };
+                    if found.is_some() || head.is_empty() || tail.is_empty() {
+                        return None;
+                    }
+                    let mut shares = head[..head.len() - 1].to_vec();
+                    shares.push(Some(block_start));
+                    shares.extend(std::iter::repeat_n(None, length - 1));
+                    shares.extend(tail.iter().map(|share| share.map(|share| block_end + share)));
+                    found = Some(shares);
+                }
+            }
+        }
+        if found.is_some() {
+            return found;
+        }
+    }
+    None
+}
+
+/// `HAN_CHARACTER_PATTERN`.
+fn is_han(character: &str) -> bool {
+    character.chars().next().is_some_and(
+        |c| matches!(c, '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{20000}'..='\u{2fa1f}'),
+    )
+}
+
 /// One furigana segment: text, and its reading (empty for kana).
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Segment {
@@ -452,7 +542,9 @@ fn segmentize(
     let mut result = None;
     let mut index = reading.len();
     while index >= length {
-        let reads = readings.is_none_or(|readings| read_kanji_run(&group.characters, &substring(normalized, 0, index), readings).is_some());
+        let reads = readings.is_none_or(|readings| {
+            read_kanji_run(&group.characters, &substring(normalized, 0, index), |character| readings.forms(character)).is_some()
+        });
         let segments = if reads {
             segmentize(
                 &substring(reading, index, reading.len()),
@@ -522,7 +614,17 @@ fn split_kanji_runs(segments: &[Segment], tables: &Tables) -> Option<Vec<Segment
             continue;
         }
         let reading = to_hiragana(&segment.reading);
-        let bounds = read_kanji_run(&characters, &reading, tables.kanji).or_else(|| read_kanwa_run(&characters, &reading, &tables.kanwa));
+        let mut bounds = read_kanji_run(&characters, &reading, |character| tables.kanji.forms(character));
+        if bounds.is_none() {
+            bounds = read_kanwa_run(&characters, &reading, &tables.kanwa);
+            // Where kanwa reads a run of kanji only as a whole compound (文字
+            // もじ), or not at all, a split with one block read as a whole goes
+            // further. Digits and letters keep kanwa's reading (ＣＤ-ＲＯＭ).
+            let whole = bounds.as_ref().is_none_or(|bounds| !bounds.is_empty() && bounds[1..bounds.len() - 1].iter().all(Option::is_none));
+            if whole && characters.iter().all(|character| is_han(character)) {
+                bounds = read_remainder_run(&characters, &reading, &tables.kanwa).or(bounds);
+            }
+        }
         let Some(bounds) = bounds.filter(|bounds| !bounds.is_empty()) else {
             split.push(segment.clone());
             continue;
@@ -638,6 +740,10 @@ mod tests {
         );
         assert_eq!(split("日本", "にほん"), pairs(&[("日", "に"), ("本", "ほん")]));
         assert_eq!(split("今日中", "きょうじゅう"), pairs(&[("今日", "きょう"), ("中", "じゅう")]));
+        // #789: a run no table splits gives one block the rest of the reading.
+        assert_eq!(split("景色", "けしき"), pairs(&[("景", "け"), ("色", "しき")]));
+        assert_eq!(split("乳母車", "うばぐるま"), pairs(&[("乳母", "うば"), ("車", "ぐるま")]));
+        assert_eq!(split("目論見", "もくろみ"), pairs(&[("目", "もく"), ("論", "ろ"), ("見", "み")]));
     }
 
     #[test]
@@ -645,7 +751,6 @@ mod tests {
         assert_eq!(split("食べる", "たべる"), None);
         assert_eq!(split("猫", "ねこ"), None);
         assert_eq!(split("ねこ", ""), None);
-        assert_eq!(split("景色", "けしき"), None);
     }
 
     /// Every case `scripts/furigana-cases.mjs` recorded from the extension's own

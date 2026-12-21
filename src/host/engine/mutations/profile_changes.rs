@@ -12,7 +12,7 @@ use serde_json::{Map, Value, json};
 
 use super::{STORAGE_ATTEMPTS, Session, coded, error_or, is_true, list, paths, public_state};
 use crate::host::engine::{languages, object, text};
-use crate::host::profile::language_code;
+use crate::host::profile::{JAPANESE, language_code};
 use crate::host::registry;
 use crate::host::settings::custom;
 use crate::host::settings::profiles::{self, PROFILE_REMOVED, PROFILES_SCHEMA};
@@ -46,6 +46,9 @@ fn added_language(message: &Value) -> super::Result<String> {
     if message.get("copyFrom").is_some_and(|copy| !copy.is_string()) {
         return Err("the language request named an invalid profile to copy".to_owned());
     }
+    if message.get("profileId").is_some_and(|id| id.as_str().is_none_or(str::is_empty)) {
+        return Err("the language request named an invalid new profile".to_owned());
+    }
     Ok(language.to_owned())
 }
 
@@ -57,7 +60,12 @@ fn removed_language(message: &Value) -> super::Result<Removal> {
         Some(Value::String(id)) if !id.is_empty() => Some(id.clone()),
         Some(_) => return Err("the language request named an invalid profile".to_owned()),
     };
-    let language = profile_id.clone().unwrap_or_else(|| text(message.get("language")).to_owned());
+    // Settings names the profile's language; a request that does not is for a
+    // profile whose id is its language's code (upstream docs/profiles.md 5.3).
+    let language = match message.get("language") {
+        None => profile_id.clone().unwrap_or_default(),
+        Some(language) => text(Some(language)).to_owned(),
+    };
     if !language_code(&language) || (profile_id.is_none() && !erase) {
         return Err("the language request named no language".to_owned());
     }
@@ -85,6 +93,22 @@ fn profile_failure(reply: &Map<String, Value>, fallback: &str) -> Map<String, Va
 /// The languages a committed change leaves (`adoptProfileRecords`'s `recordLanguages`).
 fn record_languages(reply: &Map<String, Value>) -> Value {
     reply.get("languages").filter(|languages| languages.is_array()).cloned().unwrap_or_else(|| json!([]))
+}
+
+/// `copiedProfileView`: a copied profile (upstream docs/profiles.md 5.1) keeps
+/// its source's dictionary list and enabled flags, and its tab groups under new
+/// ids, which stay unique across profiles.
+fn copied_profile_view(stored: &Value, source_id: &str) -> super::Result<Value> {
+    let Some(source) = stored["profiles"].get(source_id).filter(|source| source.is_object()) else {
+        return Err(coded("The profile to copy settings from was removed.", "profile-missing"));
+    };
+    let mut groups = Vec::new();
+    for group in list(source.get("groups")) {
+        let mut group = group.as_object().cloned().unwrap_or_default();
+        group.insert("id".to_owned(), Value::from(crate::host::settings::worker::random_uuid()?));
+        groups.push(Value::Object(group));
+    }
+    Ok(json!({ "dictionaries": list(source.get("dictionaries")), "groups": groups }))
 }
 
 /// `removedProfileState`: the records without the profile, and with an erase
@@ -124,8 +148,10 @@ impl<S: Storage> Session<'_, S> {
         state
     }
 
-    /// `addedProfileState`.
-    fn added_profile_state(&self, state: &Value, language: &str) -> Added {
+    /// `addedProfileState`: a new language's profile, holding its personal
+    /// package when the library has one, or a copy of a profile; and whether a
+    /// package enters the set.
+    fn added_profile_state(&self, state: &Value, language: &str, message: &Value) -> super::Result<Added> {
         let stored = match state.get("stored") {
             Some(stored) => stored.clone(),
             None => self.with_target_languages(profiles::dictionary_state_with_profiles((!state.is_null()).then_some(state))),
@@ -138,7 +164,15 @@ impl<S: Storage> Session<'_, S> {
             _ => json!([]),
         };
         let mut profiles_map = stored["profiles"].as_object().cloned().unwrap_or_default();
-        profiles_map.insert(language.to_owned(), json!({ "dictionaries": own, "groups": [] }));
+        match message.get("profileId").and_then(Value::as_str) {
+            None => {
+                profiles_map.insert(language.to_owned(), json!({ "dictionaries": own, "groups": [] }));
+            }
+            Some(id) => {
+                let source = message.get("copyFrom").and_then(Value::as_str).unwrap_or(JAPANESE);
+                profiles_map.insert(id.to_owned(), copied_profile_view(&stored, source)?);
+            }
+        }
         let next = json!({ "schemaVersion": PROFILES_SCHEMA, "revision": stored["revision"], "dictionaries": stored["dictionaries"],
             "profiles": profiles_map });
         let union = profiles::all_packages(Some(&next));
@@ -149,7 +183,7 @@ impl<S: Storage> Session<'_, S> {
             .collect();
         let entering = union.iter().any(|row| row.get("enabled") != Some(&Value::Bool(false)) && !before.contains(&text(row.get("path"))));
         let base_revision = state.get("revision").filter(|revision| !revision.is_null()).cloned().unwrap_or(json!(0));
-        Added { next, union, personal_id, base_revision, entering }
+        Ok(Added { next, union, personal_id, base_revision, entering })
     }
 
     /// What a committed change leaves loaded when no package entered the set: the
@@ -167,7 +201,7 @@ impl<S: Storage> Session<'_, S> {
         self.loaded.language_failures.retain(|failure| failure["language"] != language.as_str());
         for attempt in 0..STORAGE_ATTEMPTS {
             let state = self.dictionary_state()?;
-            let plan = self.added_profile_state(&state, &language);
+            let plan = self.added_profile_state(&state, &language, message)?;
             let (candidate, reply) = self.commit_added_profile(&state, &plan, &language, message)?;
             if is_true(&reply, "ok") {
                 match candidate {
@@ -215,6 +249,10 @@ impl<S: Storage> Session<'_, S> {
                 "state": { "dictionaries": plan.next["dictionaries"], "profiles": plan.next["profiles"] } }));
             if let Some(copy) = message.get("copyFrom") {
                 fields.insert("copyFrom".to_owned(), copy.clone());
+            }
+            if let Some(id) = message.get("profileId") {
+                fields.insert("profileId".to_owned(), id.clone());
+                fields.insert("name".to_owned(), message.get("name").cloned().unwrap_or(Value::Null));
             }
             Ok::<_, String>((candidate, self.ask("hd_profile_cas", Value::Object(fields))))
         })();

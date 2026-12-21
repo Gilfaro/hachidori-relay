@@ -417,7 +417,7 @@ fn append_value(parent: &mut Element, value: &Value, state: &mut State<'_, '_>, 
                 let tag = if kind == Some("image") {
                     "img".to_owned()
                 } else {
-                    record.get("tag").and_then(Value::as_str).map(str::to_lowercase).unwrap_or_default()
+                    record.get("tag").and_then(Value::as_str).map_or_default(str::to_lowercase)
                 };
                 if IGNORED_TAGS.contains(&tag.as_str()) {
                     return Ok(());
@@ -1070,13 +1070,11 @@ impl<'a> Renderer<'a> {
         if js::truthy(term.get("rules")) {
             details.push(format!("Rules: {}", escape_text(&js::to_string(term.get("rules")))));
         }
-        let trace = self.request["trace"].as_array().map(Vec::as_slice).unwrap_or_default();
+        let trace = self.request["trace"].as_array().map_or_default(Vec::as_slice);
         if !trace.is_empty() {
             let steps: Vec<String> = trace
                 .iter()
-                .map(|step| {
-                    escape_text(&step.get("name").filter(|name| !name.is_null()).map(|name| js::to_string(Some(name))).unwrap_or_default())
-                })
+                .map(|step| escape_text(&step.get("name").filter(|name| !name.is_null()).map_or_default(|name| js::to_string(Some(name)))))
                 .collect();
             details.push(format!("Deinflection: {}", steps.join(" &gt; ")));
         }

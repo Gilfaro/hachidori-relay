@@ -149,7 +149,7 @@ pub(crate) fn prepare(
     let mut run = || -> Result<()> {
         for item in required(media, fields)? {
             ensure(invoke, &item.filename, "dictionary image", &mut || load(&item), validate)?;
-            files.push(item.filename.clone());
+            files.push(item.filename);
         }
         if let Some((filename, data)) = audio.filter(|(filename, _)| referenced(fields, filename)) {
             ensure(invoke, filename, "pronunciation", &mut || Ok(data.to_owned()), validate)?;

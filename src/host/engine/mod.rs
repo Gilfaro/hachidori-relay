@@ -221,7 +221,7 @@ impl Engine {
         }
         extra.extend(language_lookup_options(message, &self.lock())?.unwrap_or_default());
         let options = lookup_options(message.get("options"), extra)?;
-        let chunks = message.get("chunks").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+        let chunks = message.get("chunks").and_then(Value::as_array).map_or_default(Vec::as_slice);
         let mut checked = Vec::with_capacity(chunks.len());
         for chunk in chunks {
             let id = chunk.get("id").cloned().unwrap_or(Value::Null);
@@ -625,8 +625,21 @@ fn without_kanji_word_frequencies(results: &mut [Value]) {
     }
 }
 
+/// `firstResults`' count (#811): a reader's first request for a new lookup asks
+/// for only the results it draws at once. They are the head of the same full
+/// lookup, not a lookup with a smaller cap, which orders equally ranked terms
+/// differently. `None` unless the message names a whole number of at least 1.
+fn first_results(message: &Value) -> Option<usize> {
+    let count = super::js::whole(message.get("firstResults")).filter(|count| *count >= 1.0)?;
+    // A count past any list's length keeps every result, as upstream's slice does.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a whole number of at least 1; `as` saturates")]
+    let count = count as usize;
+    Some(count)
+}
+
 /// `withFurigana(withDefinitionTags(withoutPersonalDictionary(termLookupReply(json))))`,
-/// and for `hdw_lookup` `withoutKanjiWordFrequencies` first.
+/// and for `hdw_lookup` `withoutKanjiWordFrequencies` first and `firstResults`
+/// after the personal dictionary.
 fn post_process(json: &str, source: &str, message: &Value, native: &Native, loaded: &mut Loaded) -> Reply {
     let mut parsed = parse_json(json, source)?;
     let count_ok = parsed.get("dictionaryCount").and_then(Value::as_u64).is_some_and(|count| count <= (1 << 53));
@@ -647,6 +660,14 @@ fn post_process(json: &str, source: &str, message: &Value, native: &Native, load
             glossaries.len() == before || !glossaries.is_empty()
         });
     }
+    if source == "hdw_lookup"
+        && let Some(count) = first_results(message)
+        && results.len() > count
+    {
+        results.truncate(count);
+        reply.insert("partial".to_owned(), Value::Bool(true));
+    }
+    let Some(Value::Array(results)) = reply.get_mut("results") else { return Ok(reply) };
     if loaded.banks.as_ref().is_none_or(|(generation, _)| *generation != loaded.generation) {
         let banks = tags::banks(&native.tags().map_err(|error| format!("hdw_tags: {error}"))?)?;
         loaded.banks = Some((loaded.generation, banks));
@@ -853,6 +874,18 @@ fn memory(native: &Native, loaded: &Loaded) -> Map<String, Value> {
 mod tests {
     use super::ffi::Native;
     use super::*;
+
+    /// `firstResults` takes a whole number of at least 1 and nothing else (#811).
+    #[test]
+    fn first_results_takes_a_whole_count() {
+        let count = |value: Value| first_results(&json!({ "firstResults": value }));
+        assert_eq!(count(json!(3)), Some(3));
+        assert_eq!(count(json!(3.0)), Some(3));
+        for refused in [json!(0), json!(-1), json!(1.5), json!("3"), Value::Null] {
+            assert_eq!(count(refused), None);
+        }
+        assert_eq!(first_results(&json!({})), None);
+    }
 
     #[test]
     fn the_native_engine_links_and_answers_with_nothing_loaded() {

@@ -147,13 +147,19 @@ impl Store {
     pub(crate) fn open_with(root: impl Into<PathBuf>, delay: Duration) -> io::Result<Self> {
         let root = root.into();
         fs::create_dir_all(root.join(DICTIONARIES_DIR))?;
-        let storage = match fs::read(root.join(STORAGE_FILE)) {
+        let mut storage = match fs::read(root.join(STORAGE_FILE)) {
             Ok(bytes) => serde_json::from_slice::<BTreeMap<String, Value>>(&bytes).map_err(|error| {
                 io::Error::new(io::ErrorKind::InvalidData, format!("{} is not a JSON object: {error}", root.join(STORAGE_FILE).display()))
             })?,
             Err(error) if error.kind() == io::ErrorKind::NotFound => BTreeMap::new(),
             Err(error) => return Err(error),
         };
+        if let Some(state) = storage.get_mut(DICTIONARY_STATE)
+            && super::remote::canonicalize_state_urls(state)
+        {
+            let bytes = serde_json::to_vec_pretty(&storage).map_err(io::Error::other)?;
+            write_atomically(&root.join(STORAGE_FILE), &bytes)?;
+        }
         let shared = Arc::new(Shared {
             path: root.join(STORAGE_FILE),
             storage: Mutex::new(storage),
@@ -476,5 +482,36 @@ pub(crate) mod tests {
         let state = json!({ "dictionaries": [{ "id": "a", "path": "/dicts/x/A" }, { "id": "b" }, { "path": "/p" }] });
         assert_eq!(generations(&state), [("a".to_owned(), "/dicts/x/A".to_owned())]);
         assert_eq!(generations(&Value::Null), Vec::<(String, String)>::new());
+    }
+
+    #[test]
+    fn open_canonicalizes_stored_dictionary_urls() {
+        let dir = scratch("store-canonical-urls");
+        fs::create_dir_all(&dir).unwrap_or_else(|error| panic!("{error}"));
+        let initial = json!({
+            "dictionaryState": {
+                "schemaVersion": 1,
+                "revision": 3,
+                "dictionaries": [{
+                    "id": "kotu",
+                    "title": "コツ",
+                    "path": "/dicts/k",
+                    "revision": "1",
+                    "isUpdatable": true,
+                    "indexUrl": "https://kotu.io//yomitan//index_pitch.json",
+                    "downloadUrl": "https://kotu.io//yomitan//kotu_pitch.zip"
+                }]
+            }
+        });
+        fs::write(dir.join(STORAGE_FILE), initial.to_string()).unwrap_or_else(|error| panic!("{error}"));
+        let store = Store::open(&dir).unwrap_or_else(|error| panic!("{error}"));
+        let stored = store.get(DICTIONARY_STATE).unwrap();
+        assert_eq!(stored["dictionaries"][0]["indexUrl"], "https://kotu.io/yomitan/index_pitch.json");
+        assert_eq!(stored["dictionaries"][0]["downloadUrl"], "https://kotu.io/yomitan/kotu_pitch.zip");
+        let persisted = on_disk(&dir);
+        assert_eq!(persisted["dictionaryState"]["dictionaries"][0]["indexUrl"], "https://kotu.io/yomitan/index_pitch.json");
+        assert_eq!(persisted["dictionaryState"]["dictionaries"][0]["downloadUrl"], "https://kotu.io/yomitan/kotu_pitch.zip");
+        drop(store);
+        let _ = fs::remove_dir_all(dir);
     }
 }

@@ -55,7 +55,9 @@ for (let i = 0; i < 3000; i += 1) {
   if (random(9) === 0) add(expression, reading.replace(/^./u, (c) => String.fromCharCode(c.charCodeAt(0) + 1)));
 }
 for (const [expression, reading] of [["々", "どう"], ["人々", "ひとびと"], ["時々", "ときどき"], ["𠮟る", "しかる"], ["ねこ", ""],
-  ["食べる", "たべる"], ["ＰＩ", "ぴ"], ["２人", "ふたり"], ["", ""], ["猫", "ネコ"], ["カタカナ", "かたかな"]]) add(expression, reading);
+  ["食べる", "たべる"], ["ＰＩ", "ぴ"], ["２人", "ふたり"], ["", ""], ["猫", "ネコ"], ["カタカナ", "かたかな"],
+  // #789: one block takes the rest of the reading; compounds with rendaku.
+  ["景色", "けしき"], ["乳母車", "うばぐるま"], ["目論見", "もくろみ"], ["文字", "もじ"], ["助太刀", "すけだち"], ["ＣＤ－ＲＯＭ", "しーでぃーろむ"]]) add(expression, reading);
 
 const out = [...cases.values()].map(([expression, reading]) => [expression, reading, kanjiFurigana(expression, reading, kanjiReadings, kanwaReadings)]);
 mkdirSync("src/host/lookup/testdata", { recursive: true });

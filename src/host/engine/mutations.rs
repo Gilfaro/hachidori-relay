@@ -447,6 +447,20 @@ impl<S: Storage> Session<'_, S> {
         dictionary_state(self.storage)
     }
 
+    /// `recordProfileLanguages`: each profile's language by id, as the worker's
+    /// `hd_state_read` names them (`profileLanguages`), while the records have
+    /// profiles; a profile left out has its language's code as id.
+    pub(super) fn profile_languages(&self) -> Map<String, Value> {
+        let options = self.storage.read(worker::OPTIONS_KEY);
+        if !profiles::has_profiles(options.as_ref()) {
+            return Map::new();
+        }
+        crate::host::settings::profile_worker::profile_languages(options.as_ref())
+            .into_iter()
+            .map(|(id, language)| (id, Value::from(language)))
+            .collect()
+    }
+
     /// `readCustomStorage(language)`: `None` for a request that names none.
     fn custom_storage(&self, language: Option<&str>) -> Result<Snapshot> {
         let reply = self.ask("hd_custom_read", language.map_or_else(|| json!({}), |language| json!({ "language": language })));
@@ -532,8 +546,9 @@ impl<S: Storage> Session<'_, S> {
             None => self.ask("hd_state_cas", json!({ "baseRevision": base, "dictionaries": dictionaries })),
             Some(stored) => {
                 let rows: Vec<Value> = dictionaries.iter().map(|row| self.with_target_language(row)).collect();
-                let next = profiles::merge_engine_dictionaries(stored, &rows, joining.profile_id, &joining.joins)
-                    .map_err(|refused| coded(refused.error, refused.code))?;
+                let next =
+                    profiles::merge_engine_dictionaries(stored, &rows, joining.profile_id, &joining.joins, &self.profile_languages())
+                        .map_err(|refused| coded(refused.error, refused.code))?;
                 self.ask(
                     "hd_state_cas",
                     json!({ "baseRevision": base,
@@ -826,7 +841,7 @@ impl<S: Storage> Session<'_, S> {
             Some(dictionaries) => {
                 let rows: Vec<Value> = dictionaries.iter().map(|row| self.with_target_language(row)).collect();
                 Some(
-                    profiles::merge_engine_dictionaries(stored, &rows, JAPANESE, &[])
+                    profiles::merge_engine_dictionaries(stored, &rows, JAPANESE, &[], &self.profile_languages())
                         .map_err(|refused| coded(refused.error, refused.code))?,
                 )
             }

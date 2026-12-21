@@ -120,7 +120,7 @@ mod tests {
     #[tokio::test]
     async fn bind_reports_an_occupied_port() {
         let first = bind(listen_address(false, 0)).unwrap_or_else(|error| panic!("{error}"));
-        let port = first.local_addr().map(|address| address.port()).unwrap_or_default();
+        let port = first.local_addr().map_or_default(|address| address.port());
         let error = bind(listen_address(false, port)).err().map(|error| error.kind());
         assert_eq!(error, Some(io::ErrorKind::AddrInUse));
     }

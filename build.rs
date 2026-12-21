@@ -2,6 +2,7 @@
 //! Builds the native Hoshidicts engine for host mode (`native/`, through cmake) and
 //! links it, and packs the language packs it ships (`language-packs.bin`). Without
 //! the `host` feature there is nothing to build.
+#![allow(clippy::panic, reason = "a build script reports failure by panicking")]
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");

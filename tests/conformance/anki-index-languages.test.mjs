@@ -223,3 +223,34 @@ test("highlighting keeps each profile's all-decks source and language families s
   assert.deepEqual(await current().statuses("en"), ["unknown", "learning", "unknown"]);
   assert.equal(pullsOf(anki, "Lapis v1"), lapis, "the English all-decks pull names no Japanese family");
 });
+
+// upstream's anki-index-cache.test.mjs at 55af19a ("Word highlight note
+// types"): a highlighting profile's extra note types make a source of their
+// own in place of highlighting's All of Anki one, whose statuses they answer,
+// and with highlighting off only mining's sources stay.
+test("a profile's word highlight note types replace its highlighting source", { skip, timeout: 120_000 }, async (t) => {
+  const seed = (url) => {
+    const options = records(url);
+    Object.assign(options.profiles[1].settings, { wordHighlightEnabled: true });
+    return options;
+  };
+  const { data, relay: current } = await started(t, seed);
+  await settled(data, 3);
+  assert.deepEqual(await current().statuses("en"), ["unknown", "learning", "unknown"]);
+  const before = keysOf(data.index().snapshots);
+  assert.equal(before.length, 3);
+  let reply = await current().ask({ target: "hoshidicts-worker", type: "hd_options_write", profileId: "en",
+    baseRevision: data.options().revision, options: { wordHighlightNoteTypes: [{ noteType: "English 2", field: "Word" }] } });
+  assert.equal(reply.ok, true, JSON.stringify(reply));
+  await eventually("the note types' source to be pulled", async () => {
+    const after = keysOf(data.index().snapshots);
+    assert.equal(after.length, 3);
+    assert.deepEqual(after.slice(0, 2), before.slice(0, 2), "mining's sources stay as they were");
+    assert.notEqual(after[2], before[2]);
+    assert.deepEqual(await current().statuses("en"), ["unknown", "learning", "known"]);
+  }, 20_000);
+  reply = await current().ask({ target: "hoshidicts-worker", type: "hd_options_write", profileId: "en",
+    baseRevision: data.options().revision, options: { wordHighlightEnabled: false } });
+  assert.equal(reply.ok, true, JSON.stringify(reply));
+  await eventually("the note types' source to go", () => assert.equal(data.index().snapshots.length, 2), 20_000);
+});

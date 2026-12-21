@@ -340,7 +340,7 @@ impl Api {
     /// `ankiKanjiFields`: the first character's entries as kanji markers.
     fn anki_kanji_fields(&self, profile: Option<&str>, text: &str, markers: &[String], max_entries: usize) -> Result<Value, String> {
         let where_ = Where::new(self.dictionaries(profile));
-        let character = text.chars().next().map(String::from).unwrap_or_default();
+        let character = text.chars().next().map_or_default(String::from);
         let reply = self.engine(&named(profile, json!({ "type": "hd_kanji", "character": character, "requestId": "api" })))?;
         let entries = list(reply.pointer("/kanji/entries"));
         let entries = if max_entries > 0 { &entries[..max_entries.min(entries.len())] } else { entries };
@@ -583,7 +583,7 @@ fn words(value: Option<&Value>) -> Vec<Value> {
 
 /// `strings`: an array's string elements.
 fn strings(value: Option<&Value>) -> Vec<Value> {
-    value.and_then(Value::as_array).map(|items| items.iter().filter(|item| item.is_string()).cloned().collect()).unwrap_or_default()
+    value.and_then(Value::as_array).map_or_default(|items| items.iter().filter(|item| item.is_string()).cloned().collect())
 }
 
 /// `tag`: Yomitan's Tag, with a tag-bank tag's fields where the reply has them.
@@ -779,7 +779,7 @@ fn kanji_fields(character: &str, entry: &Value, markers: &[String], where_: &Whe
             .iter()
             .find(|item| item.get("name").and_then(Value::as_str) == Some(name))
             .and_then(|item| item.get("value"));
-        escape_html(&value.filter(|value| !value.is_null()).map(|value| js::to_string(Some(value))).unwrap_or_default())
+        escape_html(&value.filter(|value| !value.is_null()).map_or_default(|value| js::to_string(Some(value))))
     };
     let joined =
         |key: &str| words(entry.get(key)).iter().map(|word| escape_html(word.as_str().unwrap_or_default())).collect::<Vec<_>>().join(", ");

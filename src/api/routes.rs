@@ -143,7 +143,7 @@ fn json_bytes(status: StatusCode, bytes: Bytes) -> Response<Body> {
 }
 
 fn json_response(status: StatusCode, value: &Value) -> Response<Body> {
-    json_bytes(status, serde_json::to_vec(value).map(Bytes::from).unwrap_or_default())
+    json_bytes(status, serde_json::to_vec(value).map_or_default(Bytes::from))
 }
 
 /// A raw slice of a host reply, passed on unchanged.
